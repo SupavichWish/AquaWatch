@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import AnomalyTable from "./AnomalyTable";
+import RangeStartPicker from "./RangeStartPicker";
 import UsageChart from "./UsageChart";
 import { TIME_ZONE, USAGE_UNIT } from "@/lib/config";
 import { formatDateTime, formatUsage } from "@/lib/format";
@@ -17,10 +18,15 @@ type Props = {
   /** Time of the newest reading, or null when there are none */
   latest: string | null;
   source: DataSource;
+  /** Time of the oldest reading, for the start-time picker */
+  oldest: string | null;
+  /** Chosen start time (ms), or null to show the latest readings */
+  start: number | null;
+  initialRange: RangeKey;
 };
 
-export default function MonitoringDashboard({ views, usual, latest, source }: Props) {
-  const [range, setRange] = useState<RangeKey>("1h");
+export default function MonitoringDashboard({ views, usual, latest, source, oldest, start, initialRange }: Props) {
+  const [range, setRange] = useState<RangeKey>(initialRange);
   const stats = views[range];
   const bucketSeconds = RANGES.find((r) => r.key === range)!.bucketSeconds;
 
@@ -60,7 +66,9 @@ export default function MonitoringDashboard({ views, usual, latest, source }: Pr
         <div>
           <h1 className="page-title">Monitoring</h1>
           <p className="page-head__meta">
-            Readings every 30 seconds, up to {formatDateTime(latest)} ({TIME_ZONE})
+            {start !== null && stats.from !== null && stats.to !== null
+              ? <>From {formatDateTime(stats.from)} to {formatDateTime(stats.to)} ({TIME_ZONE})</>
+              : <>Readings every 30 seconds, up to {formatDateTime(latest)} ({TIME_ZONE})</>}
           </p>
         </div>
         <div className="segmented" role="group" aria-label="Time range">
@@ -71,6 +79,14 @@ export default function MonitoringDashboard({ views, usual, latest, source }: Pr
           ))}
         </div>
       </div>
+
+      <RangeStartPicker
+        path="/monitoring"
+        range={range}
+        start={start}
+        min={oldest ? Date.parse(oldest) : null}
+        max={Date.parse(latest)}
+      />
 
       <dl className="stats">
         <div>
@@ -99,10 +115,14 @@ export default function MonitoringDashboard({ views, usual, latest, source }: Pr
             {USAGE_UNIT} per reading{bucketSeconds > 30 && `, averaged over ${bucketLabel(bucketSeconds)}`}
           </span>
         </div>
-        <UsageChart points={stats.points} average={stats.average} />
+        {stats.points.length > 0
+          ? <UsageChart points={stats.points} average={stats.average} />
+          : <p className="empty">No readings in this period. Pick a start time between the oldest and newest reading.</p>}
         <ul className="legend">
           <li className="legend-item"><span className="swatch-line" aria-hidden="true" />Water use</li>
-          <li className="legend-item legend-item--alert"><span className="dot dot--alert" aria-hidden="true" />Unusual reading (Isolation Forest)</li>
+          <li className="legend-item legend-item--alert"><span className="dot dot--alert" aria-hidden="true" />
+            {source.flaggedBy === "model" ? "Unusual reading (Isolation Forest)" : "Unusual reading (well above usual for the hour)"}
+          </li>
           <li className="legend-item"><span className="swatch-dash" aria-hidden="true" />Average for this period</li>
         </ul>
       </section>

@@ -13,6 +13,21 @@ export const LOCALE = "en-GB";
 // Bangkok has no daylight saving, so a fixed offset is exact.
 export const NAIVE_TIME_OFFSET = "+07:00";
 
+// True when the Supabase water column holds the meter's running total (it only ever goes up),
+// rather than the water used since the previous reading. The site then charts the difference
+// between readings. The sample data already holds use per reading, so it is left as is.
+export const SUPABASE_WATER_IS_METER_TOTAL = true;
+
+// Readings after this time are ignored, so the site stops here. Use null to show everything.
+// Times without a zone would be ambiguous, so keep the "+07:00" (Bangkok) on the end.
+export const DATA_END: string | null = "2026-11-14T13:05:00+07:00";
+
+// When the table has no anomaly column, the site flags readings itself: a reading is unusual
+// when it is more than ANOMALY_FACTOR times the 99th percentile of readings at the same hour of
+// day, and at least ANOMALY_MIN_USAGE.
+export const ANOMALY_FACTOR = 3;
+export const ANOMALY_MIN_USAGE = 10;
+
 // How often the meters send a reading, in seconds.
 export const READING_INTERVAL_SECONDS = 30;
 

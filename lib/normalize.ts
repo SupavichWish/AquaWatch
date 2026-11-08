@@ -7,7 +7,7 @@ type Row = Record<string, unknown>;
 // If your table uses a name that isn't listed, add it to the front of the matching list.
 export const COLUMN_NAMES = {
   timestamp: [
-    "timestamp", "recorded_at", "reading_time", "read_at", "measured_at", "datetime", "date_time",
+    "time_stamp", "timestamp", "recorded_at", "reading_time", "read_at", "measured_at", "datetime", "date_time",
     "time", "ts", "created_at", "date",
   ],
   usage: [
@@ -61,7 +61,7 @@ export function detectColumns(columns: string[], source: string): ColumnMap {
 const HAS_ZONE = /(?:Z|[+-]\d{2}:?\d{2}|[+-]\d{2})$/i;
 
 /** Milliseconds since epoch, or null. Times without a zone are read at NAIVE_TIME_OFFSET. */
-function parseTime(value: unknown): number | null {
+export function parseTime(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) {
     return value < 1e12 ? value * 1000 : value; // Unix seconds or milliseconds
   }
@@ -128,4 +128,18 @@ export function normalizeRows(rows: Row[], source: string): NormalizeResult {
 
   readings.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
   return { readings, columns, skipped: rows.length - readings.length };
+}
+
+/**
+ * Turns running meter totals (readings sorted oldest first) into the water used since the
+ * previous reading. The oldest reading has nothing before it, so it is dropped. If the total
+ * goes down (meter reset or replaced), the new total is taken as the use since the reset.
+ */
+export function totalsToUsage(readings: Reading[]): Reading[] {
+  const result: Reading[] = [];
+  for (let i = 1; i < readings.length; i++) {
+    const diff = readings[i].usage - readings[i - 1].usage;
+    result.push({ ...readings[i], usage: diff >= 0 ? diff : Math.max(readings[i].usage, 0) });
+  }
+  return result;
 }

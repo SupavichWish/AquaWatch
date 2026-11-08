@@ -3,8 +3,8 @@
 import {
   CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import { COLORS, NAIVE_TIME_OFFSET } from "@/lib/config";
-import { formatDateTime, formatDay, formatNumber, formatScore, formatTime, formatUsage } from "@/lib/format";
+import { COLORS } from "@/lib/config";
+import { LOCAL_OFFSET_MS as OFFSET_MS, formatDateTime, formatDay, formatNumber, formatScore, formatTime, formatUsage } from "@/lib/format";
 import type { ChartPoint as Point } from "@/lib/types";
 
 type DotProps = { cx?: number; cy?: number; index?: number; payload?: Point };
@@ -39,12 +39,8 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: Readonl
 // Possible gaps between axis ticks, in minutes. The smallest that gives at most 8 ticks is used.
 const TICK_MINUTES = [1, 2, 5, 10, 15, 30, 60, 2 * 60, 3 * 60, 6 * 60, 12 * 60, 24 * 60, 2 * 1440, 4 * 1440, 7 * 1440];
 
-// Local time offset in ms, so ticks land on whole local hours and midnights.
-const [, sign, hh, mm] = NAIVE_TIME_OFFSET.match(/([+-])(\d{2}):?(\d{2})/)!;
-const OFFSET_MS = (sign === "-" ? -1 : 1) * (Number(hh) * 60 + Number(mm)) * 60_000;
-
 // Ticks at round local times across the data, at most 8 of them. Views showing days tick at midnight.
-function buildTicks(points: Point[], showsDays: boolean): number[] | undefined {
+export function buildTicks(points: { t: number }[], showsDays: boolean): number[] | undefined {
   if (points.length < 2) return undefined;
   const first = points[0].t;
   const last = points[points.length - 1].t;
@@ -56,11 +52,39 @@ function buildTicks(points: Point[], showsDays: boolean): number[] | undefined {
   return ticks.length >= 2 ? ticks : [first, last];
 }
 
+// Rounds a step up to 1, 2, 2.5 or 5 times a power of ten, so axis labels stay tidy.
+function niceStep(raw: number): number {
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const m = raw / power;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * power;
+}
+
+// Y axis range fitted to the readings on screen (and the average line), with a little headroom,
+// so small changes stay visible instead of being squashed against a fixed zero baseline.
+function buildYAxis(points: Point[], average: number): { domain: [number, number]; ticks: number[] } | undefined {
+  if (points.length === 0) return undefined;
+  let min = average;
+  let max = average;
+  for (const p of points) {
+    if (p.usage < min) min = p.usage;
+    if (p.usage > max) max = p.usage;
+  }
+  const span = max - min || Math.abs(max) || 1;
+  const step = niceStep(span / 5);
+  let lo = Math.floor((min - span * 0.05) / step) * step;
+  const hi = Math.ceil((max + span * 0.05) / step) * step;
+  if (min >= 0 && lo < 0) lo = 0; // usage can't be negative
+  const ticks: number[] = [];
+  for (let i = 0; lo + i * step <= hi + step / 1e6; i++) ticks.push(Number((lo + i * step).toPrecision(12)));
+  return { domain: [lo, hi], ticks };
+}
+
 type Props = { points: Point[]; average: number };
 
 export default function UsageChart({ points, average }: Props) {
   const axisTick = { fill: COLORS.muted, fontSize: 12 };
   // Label dates once the data spans two days or more (the 7- and 30-day views); times otherwise.
+  const yAxis = buildYAxis(points, average);
   const showsDays = points.length > 1 && points[points.length - 1].t - points[0].t >= 2 * 86_400_000;
 
   return (
@@ -81,7 +105,12 @@ export default function UsageChart({ points, average }: Props) {
             tickMargin={8}
             minTickGap={16}
           />
-          <YAxis tickFormatter={formatNumber} tick={axisTick} axisLine={false} tickLine={false} width={44} />
+          <YAxis
+            type="number"
+            domain={yAxis?.domain ?? ["auto", "auto"]}
+            ticks={yAxis?.ticks}
+            allowDataOverflow={false}
+            tickFormatter={formatNumber} tick={axisTick} axisLine={false} tickLine={false} width={44} />
           <Tooltip content={<ChartTooltip />} cursor={{ stroke: COLORS.rule }} isAnimationActive={false} />
           <ReferenceLine y={average} stroke={COLORS.muted} strokeDasharray="4 4" />
           <Line

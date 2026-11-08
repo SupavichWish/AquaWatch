@@ -1,5 +1,5 @@
 import { createClient, type PostgrestError } from "@supabase/supabase-js";
-import { MAX_RANGE_DAYS, READING_INTERVAL_SECONDS, REVALIDATE_SECONDS } from "./config";
+import { DATA_END, MAX_RANGE_DAYS, READING_INTERVAL_SECONDS, REVALIDATE_SECONDS } from "./config";
 import { detectColumns } from "./normalize";
 
 // Connection settings are read from .env (or .env.local). The first variable that is set wins,
@@ -61,6 +61,9 @@ export async function fetchSupabaseRows(settings: SupabaseSettings): Promise<Rec
     global: { fetch: (input, init) => fetch(input, { ...init, next: { revalidate: REVALIDATE_SECONDS } }) },
   });
   const table = () => supabase.from(settings.table).select("*");
+  // Only rows up to DATA_END, so the newest MAX_ROWS still cover the longest range before it.
+  const upToEnd = <Q extends { lte: (column: string, value: string) => Q }>(query: Q, column: string) =>
+    DATA_END ? query.lte(column, DATA_END) : query;
 
   // Read one row first to find the time column, so the rest can be fetched newest first.
   const probe = await table().limit(1);
@@ -69,7 +72,7 @@ export async function fetchSupabaseRows(settings: SupabaseSettings): Promise<Rec
   const { timestamp } = detectColumns(Object.keys(probe.data[0]), `table "${settings.table}"`);
 
   const fetchPage = async (from: number) => {
-    const page = await table()
+    const page = await upToEnd(table(), timestamp)
       .order(timestamp, { ascending: false })
       .range(from, Math.min(from + PAGE_SIZE, MAX_ROWS) - 1);
     if (page.error) throw explain(page.error, settings);

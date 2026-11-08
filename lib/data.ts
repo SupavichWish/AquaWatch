@@ -1,13 +1,26 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { cache } from "react";
-import { normalizeRows, type NormalizeResult } from "./normalize";
+import { DATA_END, SUPABASE_WATER_IS_METER_TOTAL } from "./config";
+import { normalizeRows, totalsToUsage, type NormalizeResult } from "./normalize";
+import { flagUnusual } from "./stats";
 import { fetchSupabaseRows, getSupabaseSettings } from "./supabase";
 import type { DataSource, Reading } from "./types";
 
 const SAMPLE_FILE = path.join(process.cwd(), "data", "sample-water-usage.json");
 
 export type WaterData = { readings: Reading[]; source: DataSource };
+
+const END_MS = DATA_END ? Date.parse(DATA_END) : Infinity;
+
+/** Drops readings after DATA_END, and flags unusual readings when the data has no flag column. */
+function finish(readings: Reading[], hasFlagColumn: boolean) {
+  const kept = readings.filter((r) => Date.parse(r.timestamp) <= END_MS);
+  return {
+    readings: hasFlagColumn ? kept : flagUnusual(kept),
+    flaggedBy: (hasFlagColumn ? "model" : "site") as DataSource["flaggedBy"],
+  };
+}
 
 // In development, print once which columns were used, so a wrong guess is easy to spot.
 const logged = new Set<string>();
@@ -33,11 +46,14 @@ export const getWaterData = cache(async (): Promise<WaterData> => {
     const rows = await fetchSupabaseRows(supabase);
     const result = normalizeRows(rows, `table "${supabase.table}"`);
     logInDev(`Supabase table "${supabase.table}"`, result);
-    return { readings: result.readings, source: { kind: "supabase", table: supabase.table } };
+    const usage = SUPABASE_WATER_IS_METER_TOTAL ? totalsToUsage(result.readings) : result.readings;
+    const { readings, flaggedBy } = finish(usage, Boolean(result.columns?.isAnomaly));
+    return { readings, source: { kind: "supabase", table: supabase.table, flaggedBy } };
   }
 
   const rows = JSON.parse(await readFile(SAMPLE_FILE, "utf8"));
   const result = normalizeRows(Array.isArray(rows) ? rows : [], "the sample data");
   logInDev("Sample data (Supabase not configured)", result);
-  return { readings: result.readings, source: { kind: "sample" } };
+  const { readings, flaggedBy } = finish(result.readings, Boolean(result.columns?.isAnomaly));
+  return { readings, source: { kind: "sample", flaggedBy } };
 });

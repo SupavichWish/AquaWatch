@@ -1,12 +1,16 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { SITE_NAME } from "@/lib/config";
+import mark from "@/public/aquawatch-mark.png";
+import wordmark from "@/public/aquawatch-wordmark.png";
 
 const LINKS = [
   { href: "/", label: "Home" },
   { href: "/monitoring", label: "Monitoring" },
+  { href: "/total-usage", label: "Total usage" },
   { href: "/information", label: "Information" },
 ];
 
@@ -16,11 +20,9 @@ export default function Header() {
   return (
     <header className="site-header">
       <div className="container site-header__inner">
-        <Link href="/" className="wordmark">
-          <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true">
-            <path d="M16 3c5.5 7.2 9 12.4 9 16.6A9 9 0 0 1 7 19.6C7 15.4 10.5 10.2 16 3z" fill="currentColor" />
-          </svg>
-          {SITE_NAME}
+        <Link href="/" className="brand" aria-label={`${SITE_NAME} home`}>
+          <Image src={mark} alt="" className="brand__mark" priority />
+          <Image src={wordmark} alt={`${SITE_NAME}: Sense. Learn. Alert.`} className="brand__wordmark" priority />
         </Link>
         <nav aria-label="Main">
           <ul className="nav">

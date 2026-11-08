@@ -24,7 +24,13 @@ export type RangeView = {
   /** The newest unusual readings, newest last (capped; see anomalyCount for the full number) */
   anomalies: Reading[];
   anomalyCount: number;
+  /** Start and end of the period shown (ms); the end is the last reading in it */
+  from: number | null;
+  to: number | null;
 };
 
 /** Where the readings on screen came from. */
-export type DataSource = { kind: "supabase"; table: string } | { kind: "sample" };
+export type DataSource = ({ kind: "supabase"; table: string } | { kind: "sample" }) & {
+  /** Who marked the unusual readings: the external model's column, or the site's own rule */
+  flaggedBy: "model" | "site";
+};

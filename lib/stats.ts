@@ -1,3 +1,4 @@
+import { ANOMALY_FACTOR, ANOMALY_MIN_USAGE } from "./config";
 import { formatTime } from "./format";
 import type { ChartPoint, RangeKey, RangeView, Reading } from "./types";
 
@@ -18,6 +19,20 @@ export function lastHours(readings: Reading[], hours: number): Reading[] {
   if (readings.length === 0) return readings;
   const start = Date.parse(readings[readings.length - 1].timestamp) - hours * 3_600_000;
   return readings.filter((r) => Date.parse(r.timestamp) > start);
+}
+
+/**
+ * Readings in a window of `hours`. With a `start` time (ms) the window runs forward from it;
+ * without one it ends at the latest reading. A reading holds the use since the one before, so a
+ * reading exactly at the start belongs to the previous window.
+ */
+export function windowOf(readings: Reading[], hours: number, start: number | null): Reading[] {
+  if (start === null) return lastHours(readings, hours);
+  const end = start + hours * 3_600_000;
+  return readings.filter((r) => {
+    const t = Date.parse(r.timestamp);
+    return t > start && t <= end;
+  });
 }
 
 export function summarize(readings: Reading[]) {
@@ -71,10 +86,11 @@ export function downsample(readings: Reading[], bucketSeconds: number): ChartPoi
 }
 
 /** Chart points and figures for every range, so the browser only gets what it draws. */
-export function buildViews(readings: Reading[]): Record<RangeKey, RangeView> {
+export function buildViews(readings: Reading[], start: number | null = null): Record<RangeKey, RangeView> {
   const views = {} as Record<RangeKey, RangeView>;
+  const latest = readings.length ? Date.parse(readings[readings.length - 1].timestamp) : null;
   for (const { key, hours, bucketSeconds } of RANGES) {
-    const visible = lastHours(readings, hours);
+    const visible = windowOf(readings, hours, start);
     const { total, average, peak, anomalies } = summarize(visible);
     views[key] = {
       points: downsample(visible, bucketSeconds),
@@ -83,6 +99,8 @@ export function buildViews(readings: Reading[]): Record<RangeKey, RangeView> {
       peak,
       anomalies: anomalies.slice(-MAX_LISTED_ANOMALIES),
       anomalyCount: anomalies.length,
+      from: start ?? (latest === null ? null : latest - hours * 3_600_000),
+      to: visible.length ? Date.parse(visible[visible.length - 1].timestamp) : start !== null ? start + hours * 3_600_000 : null,
     };
   }
   return views;
@@ -110,3 +128,25 @@ export function usualByHour(readings: Reading[]): Record<string, number> {
 }
 
 export const usualFor = (usual: Record<string, number>, r: Reading) => usual[hourOf(r)] ?? null;
+
+/**
+ * Marks readings far above what is normal for their hour of day, for tables with no anomaly
+ * column. The limit for each hour is ANOMALY_FACTOR × the 99th percentile of that hour's readings
+ * (at least ANOMALY_MIN_USAGE), so busy hours get a higher limit than quiet ones.
+ */
+export function flagUnusual(readings: Reading[]): Reading[] {
+  const groups = new Map<string, number[]>();
+  for (const r of readings) {
+    const key = hourOf(r);
+    const group = groups.get(key);
+    if (group) group.push(r.usage);
+    else groups.set(key, [r.usage]);
+  }
+  const limits = new Map<string, number>();
+  groups.forEach((values, key) => {
+    values.sort((a, b) => a - b);
+    const p99 = values[Math.floor(0.99 * (values.length - 1))];
+    limits.set(key, Math.max(ANOMALY_FACTOR * p99, ANOMALY_MIN_USAGE));
+  });
+  return readings.map((r) => ({ ...r, isAnomaly: r.usage > limits.get(hourOf(r))! }));
+}
