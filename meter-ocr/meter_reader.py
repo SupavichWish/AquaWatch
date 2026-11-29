@@ -79,6 +79,7 @@ class Aligner:
 
     MIN_INLIERS = 30
     MIN_SIMILARITY = 0.35
+    MIN_FACE_PX = 120  # the meter's glass must be at least this many photo pixels across
 
     def __init__(self, reference_bgr: np.ndarray, moving_regions: list[tuple[int, int, int, int]],
                  face: tuple[float, float, float]):
@@ -100,6 +101,7 @@ class Aligner:
         self.ref_small = cv2.resize(gray, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
         self.mask_small = cv2.resize(mask, (w // 2, h // 2), interpolation=cv2.INTER_NEAREST)
         self.face_area = math.pi * face[2] ** 2
+        self.face = face
 
     def _match(self, gray: np.ndarray, scale: float, detector):
         """Homography from the photo (at this zoom) to the reference, and its inlier count."""
@@ -174,7 +176,16 @@ class Aligner:
             raise MeterNotFound(f"the photo doesn't line up with the meter (match {sim:.2f})")
         # How many photo pixels cover the meter's face, relative to the reference photo.
         corners = cv2.perspectiveTransform(np.float32([[[0, 0]], [[w, 0]], [[w, h]], [[0, h]]]), to_photo)
-        info["detail"] = round(abs(cv2.contourArea(corners)) / (w * h), 2)
+        detail = abs(cv2.contourArea(corners)) / (w * h)
+        info["detail"] = round(detail, 2)
+        # Below this the small dials are only a few pixels across and the reading turns into a guess
+        # (tested: right at 114 px across the meter's glass, wrong at 102 px). Refuse instead.
+        face_px = 2 * self.face[2] * math.sqrt(detail) if self.face else None
+        if face_px is not None:
+            info["face_px"] = round(face_px)
+            if face_px < self.MIN_FACE_PX:
+                raise MeterNotFound(f"the meter is too small in this photo (its glass is {face_px:.0f} pixels "
+                                    f"across; it needs at least {self.MIN_FACE_PX}): move the camera closer or zoom in")
         if info["detail"] < 0.35:
             info["warning"] = "the meter is small in this photo; move closer for a more reliable reading"
         info["aligned"] = True
@@ -261,7 +272,66 @@ def _refine_hub(gray: np.ndarray, cx: float, cy: float, r: float) -> tuple[float
     return (best[1], best[2], float(best[3])) if best else (cx, cy, r)
 
 
-def read_dial(gray: np.ndarray, dial: dict) -> DialResult:
+class PointerTemplate:
+    """
+    The pointer's whole teardrop shape (round body + tapering tip), taken from the calibration
+    photo, where the pointers are clear and the reading is confirmed. Turning it to every angle and
+    matching it against a hub finds the pointer by its shape, not just by how far something light
+    reaches from the body. A reflection streak or a lit patch beside the tip isn't teardrop-shaped,
+    so it barely moves the match, and the match uses the whole outline, so a tiny change in the
+    picture (a re-save, noise, a different camera frame) can't flip it to another direction.
+    """
+
+    PAD = 20
+
+    def __init__(self, ref_res: DialResult, angle: float, hub_radius: float):
+        m, x0, y0 = ref_res._mask, ref_res._x0, ref_res._y0
+        px, py = ref_res.center
+        self.half = int(hub_radius)
+        size = 2 * self.half + 1 + 2 * self.PAD
+        shape = np.zeros((size, size), np.float32)
+        ys, xs = np.nonzero(m)
+        yy = np.round(ys + y0 - py).astype(int) + self.half + self.PAD
+        xx = np.round(xs + x0 - px).astype(int) + self.half + self.PAD
+        ok = (yy >= 0) & (yy < size) & (xx >= 0) & (xx < size)
+        shape[yy[ok], xx[ok]] = 1.0
+        self.shape = cv2.GaussianBlur(shape, (5, 5), 1.0)  # soft edges: tolerant of a pixel or two
+        self.angle = angle  # where this pointer points in the calibration photo (degrees from up)
+        c = float(self.half + self.PAD)
+        S = 2 * self.half + 1
+        # The shape turned to every whole degree, worked out once.
+        self.turned = [cv2.warpAffine(self.shape, cv2.getRotationMatrix2D((c, c), -(a - angle), 1.0),
+                                      (size, size))[self.PAD:self.PAD + S, self.PAD:self.PAD + S]
+                       for a in range(360)]
+
+    def profile(self, gray: np.ndarray, pivot: tuple, light_pointer: bool, shift: int = 4) -> np.ndarray | None:
+        """Match score (-1..1) for the pointer pointing at each whole degree, 0-359."""
+        cx, cy = int(round(pivot[0])), int(round(pivot[1]))
+        r = self.half + shift  # the pivot may be a few pixels out: search around it
+        if cy - r < 0 or cx - r < 0 or cy + r + 1 > gray.shape[0] or cx + r + 1 > gray.shape[1]:
+            return None
+        obs = gray[cy - r:cy + r + 1, cx - r:cx + r + 1].astype(np.float32)
+        if not light_pointer:
+            obs = 255 - obs
+        return np.array([cv2.matchTemplate(obs, t, cv2.TM_CCOEFF_NORMED).max() for t in self.turned])
+
+
+SHAPE_WEIGHT = 0.75  # share of the tip evidence from the pointer's shape (the rest: how far light reaches)
+WASHED_OUT = 0.5     # a hub more than half burnt to pure white (glare, too bright) hides its pointer
+
+
+def burnt_white(gray: np.ndarray, dial: dict) -> float:
+    """Share of the dial's hub that is pure white: the pointer can't be seen there, by anyone."""
+    cx, cy = dial["center"]
+    r = float(dial["hub_radius"]) * 0.93
+    x0, y0 = max(int(cx - r), 0), max(int(cy - r), 0)
+    roi = gray[y0:int(cy + r) + 1, x0:int(cx + r) + 1]
+    yy, xx = np.mgrid[0:roi.shape[0], 0:roi.shape[1]]
+    disc = np.hypot(xx + x0 - cx, yy + y0 - cy) < r
+    return float((roi[disc] >= 245).mean()) if disc.any() else 0.0
+
+
+def read_dial(gray: np.ndarray, dial: dict, template: PointerTemplate | None = None) -> DialResult:
     cx, cy = dial["center"]
     r = float(dial["hub_radius"])
     cx, cy, r = _refine_hub(gray, cx, cy, r)
@@ -355,6 +425,12 @@ def read_dial(gray: np.ndarray, dial: dict) -> DialResult:
         return np.clip(p / max(p.max(), 1e-6), 0, 1)
 
     profile = 0.8 * norm(extent) + 0.2 * norm(bright)
+    shape = template.profile(gray, (cx, cy), light_pointer) if template is not None else None
+    if shape is not None:
+        # Shape match relative to its own typical level: 1 at the best angle, 0 at the median.
+        top, mid = float(shape.max()), float(np.median(shape))
+        shape = np.clip((shape - mid) / max(top - mid, 1e-6), 0, 1)
+        profile = SHAPE_WEIGHT * shape + (1 - SHAPE_WEIGHT) * profile
     peak = int(np.argmax(profile))
     if profile[peak] <= 0:
         return DialResult(dial["name"], 0.0, 0.0, (cx, cy), (cx, cy), 0.0)
@@ -376,6 +452,7 @@ def read_dial(gray: np.ndarray, dial: dict) -> DialResult:
     res = DialResult(dial["name"], raw, ang, (cx, cy), tip, quality)
     res._profile, res._zero, res._sign, res._tip_r = profile, zero, sign, tip_r
     res._extent, res._bright = norm(extent), norm(bright)
+    res._mask, res._x0, res._y0 = m, x0, y0
     return res
 
 
@@ -645,8 +722,15 @@ def read_drum(gray: np.ndarray, col_cfg: dict, drums_cfg: dict, templates: Digit
     other = max((c[0] for c in coarse if round(c[1]) % 10 != round(p) % 10), default=-1.0)
     res = DrumResult(float(p), float(s), float(s - other))
     # Lets the cascade ask "how well does the drum match position p?" once it knows from the
-    # wheel below exactly how far this drum should be rolled.
-    res._score_at = lambda q: max(score_at(q % 10, sx) for sx in (-2, -1, 0, 1, 2))
+    # wheel below exactly how far this drum should be rolled. A little slack, up/down and sideways:
+    # the drums sit behind the glass, deeper than the face the photo is lined up on, so in an
+    # angled or small photo their digits can be a pixel or two from where they're expected. Without
+    # it the right digit can score below a wrong one (tested: a 0 read as 3 on a small, angled meter).
+    # The sideways drift is the same for every digit on this drum, so start from the one the free
+    # search found rather than trying them all again.
+    sxb = best[2]
+    res._score_at = lambda q: max(score_at((q + dq) % 10, sx)
+                                  for dq in (-0.05, 0.0, 0.05) for sx in (sxb - 1, sxb, sxb + 1))
     return res, obs
 
 
@@ -770,6 +854,24 @@ class MeterReader:
         f = self.cfg.get("font", {})
         self.templates = DigitTemplates(self.cfg["drums"]["glyph_height"], f.get("name"), f.get("stroke", 0),
                                         f.get("width_scale", 1.0))
+        self.pointers = self._pointer_templates()
+
+    def _pointer_templates(self) -> list[PointerTemplate | None]:
+        """
+        Each pointer's shape from the calibration photo. Its angle comes from reading that photo with
+        the dials decoded together (the geared reading), which is more exact than any one pointer.
+        """
+        gray = cv2.cvtColor(self.reference, cv2.COLOR_BGR2GRAY)  # already in the reference frame
+        dials = [read_dial(gray, d) for d in self.cfg["dials"]]
+        decode_dials(dials)
+        out = []
+        for d, res in zip(self.cfg["dials"], dials):
+            if getattr(res, "_mask", None) is None:
+                out.append(None)  # no pointer found in the calibration photo: fall back
+                continue
+            angle = (res._zero + res._sign * res.raw * 36.0) % 360.0
+            out.append(PointerTemplate(res, angle, float(d["hub_radius"])))
+        return out
 
     def read(self, img_bgr: np.ndarray, use_tesseract: bool = True, learn: bool = False) -> MeterReading:
         aligned, align_info = self.aligner.align(img_bgr)
@@ -777,7 +879,7 @@ class MeterReader:
         self._last_aligned = aligned
         warnings = [align_info["warning"]] if "warning" in align_info else []
 
-        dials = [read_dial(gray, d) for d in self.cfg["dials"]]
+        dials = [read_dial(gray, d, t) for d, t in zip(self.cfg["dials"], self.pointers)]
         warnings += decode_dials(dials)
         # Dials were decoded together, so each value is consistent with the dial below.
         lower = None
@@ -835,8 +937,15 @@ class MeterReader:
         parts = [d.quality for d in dials] + drum_quality + \
                 [float(np.clip((r.score - 0.3) / 0.5, 0, 1)) for r in drums]
         confidence = float(np.mean(parts)) if parts else 0.0
-        for d in dials:
-            if d.quality < 0.3:
+        for d, dc in zip(dials, self.cfg["dials"]):
+            white = burnt_white(gray, dc)
+            if white > WASHED_OUT:
+                # Nothing can be read from a hub that's burnt white, so the reading is a guess:
+                # say so, and keep the confidence below what 'watch' accepts.
+                warnings.append(f"dial {d.name}: {white:.0%} of it is burnt white (glare or too much light), so "
+                                f"its pointer can't be seen; this reading can't be trusted")
+                confidence = min(confidence, 0.3)
+            elif d.quality < 0.3:
                 warnings.append(f"dial {d.name}: pointer tip not clear")
         for i, r in enumerate(drums):
             if r.score < 0.35:

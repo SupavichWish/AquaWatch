@@ -1,7 +1,13 @@
 """
 AquaWatch meter reader: reads the water meter from photos or a camera and prints litres.
 
-  python read_meter.py read photo.jpg [more.jpg ...] [--debug out.png] [--json]
+  python read_meter.py read                       (every photo in ../photos/esp32)
+  python read_meter.py read --follow --new-only   (read each new ESP32 photo as it lands there)
+  python read_meter.py read photo.jpg [more.jpg|folder ...] [--debug out.png] [--json] [--time "2026-11-13 09:00"]
+
+Every reading comes with a timestamp: for photos, when the photo was taken (from the camera's
+EXIF data, else the time in an ESP32 file name like aquawatch_20261127_223215_..., else the file's
+modified time, or --time); when watching a camera, when the frame was grabbed.
   python read_meter.py watch --camera 0 --interval 30 [--upload] [--log readings.csv]
   python read_meter.py learn photo.jpg --digits 0123
 
@@ -17,6 +23,7 @@ import csv
 import datetime as dt
 import json
 import os
+import re
 import statistics
 import sys
 import time
@@ -31,33 +38,187 @@ from meter_reader import DigitTemplates, MeterReader, choose_font, extract_cente
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG = os.path.join(HERE, "meter_config.json")
 STATE_FILE = os.path.join(HERE, ".last_reading.json")
+# Where the ESP32 camera's photos land; `read` with no photos named reads this folder.
+# Set AQUAWATCH_PHOTOS to use a different folder.
+PHOTO_DIR = os.environ.get("AQUAWATCH_PHOTOS", os.path.normpath(os.path.join(HERE, "..", "photos", "esp32")))
+IMAGE_EXT = (".jpg", ".jpeg", ".png", ".bmp")
+# ESP32 file names carry when the photo was saved and its number in the run:
+#   aquawatch_20261129_002026_290003_000001.jpg = 29 Nov 2026, 00:20:26.290003, photo 1
+ESP32_NAME = re.compile(r"^aquawatch_(\d{8})_(\d{6})_(\d{6})_(\d+)\.(?:jpe?g|png|bmp)$", re.I)
+NAME_TIME = re.compile(r"(\d{8})_(\d{6})")  # looser: any name with a date and time in it
+
+
+def parse_photo_name(path: str) -> dict | None:
+    """
+    Reads an ESP32 file name: {"time": datetime (with microseconds, this computer's timezone),
+    "number": photo number in the run}. None if the name isn't in that format.
+    """
+    m = ESP32_NAME.match(os.path.basename(path))
+    if not m:
+        return None
+    try:
+        t = dt.datetime.strptime(m.group(1) + m.group(2) + m.group(3), "%Y%m%d%H%M%S%f")
+    except ValueError:
+        return None  # digits that aren't a real date
+    return {"time": t.astimezone(), "number": int(m.group(4))}
+
+
+def photos_in(paths: list[str]) -> list[str]:
+    """Photo files from a list of files and folders; folders give their photos in file-name order."""
+    out = []
+    for p in paths:
+        if os.path.isdir(p):
+            out += sorted(os.path.join(p, f) for f in os.listdir(p) if f.lower().endswith(IMAGE_EXT))
+        else:
+            out.append(p)
+    return out
+
+
+def parse_time(text: str) -> dt.datetime:
+    """'2026-11-13 09:00' or ISO 8601; without a timezone, this computer's timezone is assumed."""
+    t = dt.datetime.fromisoformat(text.strip().replace("T", " "))
+    return t.astimezone() if t.tzinfo is None else t
+
+
+def photo_time(path: str) -> tuple[dt.datetime, str]:
+    """
+    When the photo was taken, in this order: the time in an ESP32 file name (to the microsecond);
+    the camera's EXIF time (DateTimeOriginal); a date and time anywhere in the file name; the
+    file's last-modified time. Returns (time with timezone, where it came from).
+    """
+    esp = parse_photo_name(path)
+    if esp:
+        return esp["time"], "file name"
+    try:
+        from PIL import Image
+        exif = Image.open(path).getexif()
+        sub = exif.get_ifd(0x8769)  # Exif sub-IFD
+        raw = sub.get(36867) or sub.get(36868) or exif.get(306)  # DateTimeOriginal / Digitized / DateTime
+        if raw:
+            t = dt.datetime.strptime(str(raw).strip("\x00 "), "%Y:%m:%d %H:%M:%S")
+            offset = sub.get(36881) or sub.get(36880)  # OffsetTimeOriginal / OffsetTime, e.g. "+07:00"
+            if offset:
+                t = dt.datetime.fromisoformat(f"{t.isoformat()}{str(offset).strip()}")
+            else:
+                t = t.astimezone()  # camera clock with no zone: take it as this computer's zone
+            return t, "photo"
+    except Exception:
+        pass  # not readable as EXIF: fall back to the file name, then the file time
+    m = NAME_TIME.search(os.path.basename(path))
+    if m:
+        try:
+            t = dt.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+            return t.astimezone(), "file name"
+        except ValueError:
+            pass  # digits that aren't a date
+    t = dt.datetime.fromtimestamp(os.path.getmtime(path)).astimezone().replace(microsecond=0)
+    return t, "file modified time"
+
+
+def read_photo(reader, path, args, fixed, many, state):
+    """Reads one photo and prints the result; with --log/--upload, records readings that make sense."""
+    img = cv2.imread(path)
+    if img is None:
+        print(f"{path}: could not open image", file=sys.stderr)
+        return
+    name = os.path.basename(path) if many else path
+    when, source = (fixed, "--time") if fixed else photo_time(path)
+    esp = parse_photo_name(path)
+    number = esp["number"] if esp else None
+    if esp:
+        name = f"#{number}"  # the ESP32 file name is all time and number: show it short
+        prev = state.get("last_number")
+        if prev is not None and number == 1 and prev > 1:
+            print("  (camera restarted: photo numbers began again at 1)")
+        elif prev is not None and number > prev + 1:
+            print(f"  ({number - prev - 1} photo(s) missing before #{number})")
+        state["last_number"] = number
+    try:
+        res = reader.read(img, use_tesseract=not args.no_tesseract)
+    except MeterNotFound as e:
+        print(f"{name}: {when.isoformat()}  no reading: {e}")
+        return
+    if args.json:
+        print(json.dumps({"image": path, "photo_number": number, "time_stamp": when.isoformat(),
+                          "time_source": source, **res.to_dict()}, default=float))
+    else:
+        drums = "".join(str(d["digit"]) for d in res.drums)
+        dials = "  ".join(f"{d['name']}={d['value']:.2f}" for d in res.dials)
+        print(f"{name}: {when.isoformat()}  {res.liters} L  ({res.cubic_meters:.3f} m3)  drums {drums}  {dials}  "
+              f"confidence {res.confidence:.2f}  (time from {source})")
+        for w in res.warnings:
+            print(f"  warning: {w}")
+    if args.debug:
+        out = f"{os.path.splitext(args.debug)[0]}_{os.path.basename(path)}" if many else args.debug
+        cv2.imwrite(out, reader.debug_image(res))
+        print(f"  debug picture: {out}")
+    if args.log or args.upload:
+        if res.confidence < args.min_confidence:
+            print(f"  not recorded: confidence below {args.min_confidence}")
+            return
+        status = check_plausible(state.get("last"), when, res.liters, args.max_flow)
+        if status != "ok":
+            print(f"  not recorded: {status}")
+            return
+        state["last"] = {"time": when.isoformat(), "liters": res.liters}
+        if args.log:
+            new = not os.path.exists(args.log)
+            with open(args.log, "a", newline="") as f:
+                w = csv.writer(f)
+                if new:
+                    w.writerow(["time_stamp", "water_liters", "confidence", "photo_number", "image"])
+                w.writerow([when.isoformat(), res.liters, f"{res.confidence:.2f}", "" if number is None else number,
+                            os.path.basename(path)])
+        if args.upload:
+            try:
+                upload(state["env"], when, res.liters)
+                print("  uploaded")
+            except Exception as e:  # keep going even if the network drops
+                print(f"  upload failed: {e}")
+
+
+def settled(path: str) -> bool:
+    """True once a file has stopped growing (the camera has finished writing it)."""
+    try:
+        size = os.path.getsize(path)
+        time.sleep(0.3)
+        return size > 0 and os.path.getsize(path) == size
+    except OSError:
+        return False
 
 
 def cmd_read(args):
     reader = MeterReader(args.config)
-    for path in args.images:
-        img = cv2.imread(path)
-        if img is None:
-            print(f"{path}: could not open image", file=sys.stderr)
-            continue
-        try:
-            res = reader.read(img, use_tesseract=not args.no_tesseract)
-        except MeterNotFound as e:
-            print(f"{path}: no reading: {e}")
-            continue
-        if args.json:
-            print(json.dumps({"image": path, **res.to_dict()}, default=float))
-        else:
-            drums = "".join(str(d["digit"]) for d in res.drums)
-            dials = "  ".join(f"{d['name']}={d['value']:.2f}" for d in res.dials)
-            print(f"{path}: {res.liters} L  ({res.cubic_meters:.3f} m3)  drums {drums}  {dials}  "
-                  f"confidence {res.confidence:.2f}")
-            for w in res.warnings:
-                print(f"  warning: {w}")
-        if args.debug:
-            out = args.debug if len(args.images) == 1 else f"{os.path.splitext(args.debug)[0]}_{os.path.basename(path)}"
-            cv2.imwrite(out, reader.debug_image(res))
-            print(f"  debug picture: {out}")
+    fixed = parse_time(args.time) if args.time else None
+    sources = args.images or [PHOTO_DIR]
+    folders = [p for p in sources if os.path.isdir(p)]
+    for p in sources:
+        if not os.path.exists(p):
+            raise FileNotFoundError(f"{p} doesn't exist" + (" (the default photo folder; set AQUAWATCH_PHOTOS or "
+                                                             "name photos to read)" if p == PHOTO_DIR else ""))
+    paths = photos_in(sources)
+    many = len(paths) > 1 or bool(folders)
+    state = {"env": load_env() if args.upload else {}, "last": None}
+    if folders:
+        print(f"reading {len(paths)} photo(s) from {', '.join(folders)}")
+    for path in ([] if args.new_only else paths):
+        read_photo(reader, path, args, fixed, many, state)
+    if not args.follow:
+        return
+    if not folders:
+        sys.exit("--follow needs a folder to watch")
+    seen = set(paths)
+    print(f"waiting for new photos in {', '.join(folders)} (Ctrl+C to stop)")
+    try:
+        while True:
+            fresh = [p for p in photos_in(folders) if p not in seen]
+            for path in fresh:
+                if settled(path):
+                    seen.add(path)
+                    read_photo(reader, path, args, fixed, True, state)
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("stopped")
 
 
 def cmd_learn(args):
@@ -97,7 +258,8 @@ def cmd_learn(args):
 
 def load_env() -> dict:
     env = dict(os.environ)
-    for p in (os.path.join(HERE, "..", ".env"), os.path.join(HERE, "..", ".env.local"), os.path.join(HERE, ".env")):
+    for p in (os.path.join(HERE, "..", "website", ".env"), os.path.join(HERE, "..", "website", ".env.local"),
+              os.path.join(HERE, "..", ".env"), os.path.join(HERE, ".env")):
         if os.path.exists(p):
             with open(p, encoding="utf8") as f:
                 for line in f:
@@ -154,7 +316,7 @@ def cmd_watch(args):
     try:
         while True:
             started = time.time()
-            now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+            now = dt.datetime.now().astimezone().replace(microsecond=0)  # local time with its offset, e.g. +07:00
             # Several frames per reading; the median ignores a single bad frame (glare, a hand).
             reads = []
             for i in range(args.frames):
@@ -221,11 +383,19 @@ def main():
     ap.add_argument("--config", default=DEFAULT_CONFIG, help="calibration file (default: meter_config.json)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    r = sub.add_parser("read", help="read one or more photos")
-    r.add_argument("images", nargs="+")
+    r = sub.add_parser("read", help="read photos (default: every photo in the AquaWatch photo folder)")
+    r.add_argument("images", nargs="*", help=f"photos or folders (default: {PHOTO_DIR})")
+    r.add_argument("--follow", action="store_true", help="keep going: read each new photo as it appears in the folder")
+    r.add_argument("--new-only", action="store_true", help="skip the photos already in the folder (with --follow)")
+    r.add_argument("--log", help="append readings to this CSV file")
+    r.add_argument("--upload", action="store_true", help="insert each reading into the Supabase table from ../website/.env")
+    r.add_argument("--min-confidence", type=float, default=0.5, help="lowest confidence to log/upload (default 0.5)")
+    r.add_argument("--max-flow", type=float, default=1.0, help="most litres per second the meter can pass (default 1)")
     r.add_argument("--debug", help="save a picture showing what was read")
     r.add_argument("--json", action="store_true", help="print full details as JSON")
     r.add_argument("--no-tesseract", action="store_true", help="don't use Tesseract as a second opinion")
+    r.add_argument("--time", help="when the photo was taken, e.g. '2026-11-13 09:00' (default: from the photo, "
+                                  "else the file's modified time)")
     r.set_defaults(func=cmd_read)
 
     w = sub.add_parser("watch", help="read from a camera on a schedule")
@@ -235,7 +405,7 @@ def main():
     w.add_argument("--min-confidence", type=float, default=0.5)
     w.add_argument("--max-flow", type=float, default=1.0, help="most litres per second the meter can pass (default 1)")
     w.add_argument("--log", help="append readings to this CSV file")
-    w.add_argument("--upload", action="store_true", help="insert each reading into the Supabase table from ../.env")
+    w.add_argument("--upload", action="store_true", help="insert each reading into the Supabase table from ../website/.env")
     w.add_argument("--learn", action="store_true", help="save digits Tesseract confirms as templates")
     w.set_defaults(func=cmd_watch)
 

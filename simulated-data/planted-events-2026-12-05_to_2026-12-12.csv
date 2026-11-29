@@ -1,0 +1,9 @@
+start,end,kind,extra_litres
+2026-12-05T16:23:00+07:00,2026-12-05T16:23:30+07:00,burst (hose left running),64
+2026-12-06T15:00:00+07:00,2026-12-06T15:00:30+07:00,burst (hose left running),70
+2026-12-09T11:00:00+07:00,2026-12-09T11:39:30+07:00,CIP final rinse ran 40 min too long,890
+2026-12-11T01:00:00+07:00,2026-12-11T04:59:30+07:00,"overnight leak, about 3 L/min",720
+2026-12-11T14:22:00+07:00,2026-12-11T14:23:30+07:00,burst (hose left running),133
+2026-12-12T12:00:00+07:00,2026-12-12T12:01:30+07:00,burst (hose left running),144
+2026-12-12T13:00:00+07:00,2026-12-12T14:59:30+07:00,unscheduled CIP cycle on a Saturday,1703
+2026-12-12T15:10:00+07:00,2026-12-12T15:11:30+07:00,burst (hose left running),137

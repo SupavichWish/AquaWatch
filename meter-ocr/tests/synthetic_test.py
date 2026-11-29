@@ -24,7 +24,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
-from meter_reader import MeterReader, load_config, render_digit, _find_font, read_dial, _refine_hub, round_liters  # noqa: E402
+from meter_reader import MeterReader, load_config, render_digit, _find_font, read_dial, _refine_hub, round_liters, decode_dials  # noqa: E402
 
 TEST_FONT = "ARIALNB.TTF"  # deliberately not the reader's fallback font
 
@@ -133,9 +133,15 @@ def main():
     reader = MeterReader(cfg_path)
     ref = reader.reference.copy()
     gray = cv2.cvtColor(ref, cv2.COLOR_BGR2GRAY)
-    # Where each real pointer points now, and its pivot, so it can be rotated to any value.
+    # Where each real pointer points now, and its pivot, so it can be rotated to any value. The angle
+    # is the confirmed one (the dials decoded together on the calibration photo, 269 L), not one
+    # pointer's own reading, which can be several degrees out; otherwise every test picture would
+    # carry that error and only a reader with the same error would pass.
     clockwise_cfg = load_config(os.path.join(ROOT, "meter_config.json"))
     current = [read_dial(gray, d) for d in clockwise_cfg["dials"]]
+    decode_dials(current)
+    for cur in current:
+        cur.angle = (cur._zero + cur._sign * cur.raw * 36.0) % 360.0
     for d in cfg["dials"]:
         d["_hub"] = _refine_hub(gray, *d["center"], d["hub_radius"])[:2]
 

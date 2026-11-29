@@ -1,0 +1,94 @@
+{
+  "reference_image": "samples/meter-reference.jpg",
+  "drums": {
+    "liters_per_unit": 1000,
+    "glyph_height": 36,
+    "pitch": 41.8,
+    "line_y": 646.0,
+    "carry": [
+      "step",
+      "step",
+      "step",
+      "continuous"
+    ],
+    "columns": [
+      {
+        "x0": 359,
+        "x1": 396,
+        "y0": 622,
+        "y1": 676,
+        "glyph_cx": 372.4,
+        "line_y": 645.5
+      },
+      {
+        "x0": 398,
+        "x1": 435,
+        "y0": 622,
+        "y1": 676,
+        "glyph_cx": 410.1,
+        "line_y": 647.2
+      },
+      {
+        "x0": 437,
+        "x1": 475,
+        "y0": 622,
+        "y1": 676,
+        "glyph_cx": 446.8,
+        "line_y": 646.6
+      },
+      {
+        "x0": 477,
+        "x1": 514,
+        "y0": 622,
+        "y1": 676,
+        "glyph_cx": 486.6
+      }
+    ]
+  },
+  "dials": [
+    {
+      "name": "x0.1",
+      "liters_per_digit": 100.0,
+      "center": [
+        592,
+        756
+      ],
+      "hub_radius": 29.4,
+      "zero_angle": 6.9,
+      "direction": "clockwise"
+    },
+    {
+      "name": "x0.01",
+      "liters_per_digit": 10.0,
+      "center": [
+        547,
+        856
+      ],
+      "hub_radius": 21.3,
+      "zero_angle": 6.3,
+      "direction": "clockwise"
+    },
+    {
+      "name": "x0.001",
+      "liters_per_digit": 1.0,
+      "center": [
+        446,
+        900
+      ],
+      "hub_radius": 21.9,
+      "zero_angle": 358.3,
+      "direction": "clockwise"
+    }
+  ],
+  "leak_indicator": [
+    365,
+    762,
+    16
+  ],
+  "reference_reading": "0000",
+  "font": {
+    "name": "bahnschrift.ttf",
+    "stroke": -1,
+    "width_scale": 1.0
+  }
+}
