@@ -136,34 +136,41 @@ def main():
             started = time.time()
             end = now_slot()
             slots = np.arange(cursor + STEP, end + 1, STEP)
-            if len(slots):
-                have = {parse_iso(s) for s in table.times_between(to_iso(slots[0]), to_iso(slots[-1]))}
-                # A random event can start in this batch (live batches only, not the history fill).
-                live = len(slots) <= interval * 60 / STEP * 2
-                if live and anomaly is None and rng.random() < chance:
-                    anomaly = Anomaly(rng, float(rng.choice(slots)))
-                    print(f"  random unusual event: {anomaly.kind} from {to_iso(anomaly.start)} to {to_iso(anomaly.end)}")
-                rows = []
-                for t in slots:
-                    if t in have:
-                        continue  # already there (e.g. inserted from the demo page)
-                    use = usage_at(t, cip, rng)
-                    if anomaly and anomaly.applies(t):
-                        extra = anomaly.extra()
-                        anomaly.litres += extra
-                        use += extra
-                    rows.append({"time_stamp": to_iso(t), "water": int(round(use))})
-                if anomaly and anomaly.end <= end:
-                    print(f"  event ended: {anomaly.kind}, about {anomaly.litres:.0f} L extra")
-                    anomaly = None
-                if rows and not args.dry_run:
-                    table.insert(rows)
-                skipped = len(slots) - len(rows)
-                print(f"{dt.datetime.now(TZ):%Y-%m-%d %H:%M:%S}  {'would insert' if args.dry_run else 'inserted'} "
-                      f"{len(rows)} readings, {rows[0]['time_stamp'] if rows else '-'} to "
-                      f"{rows[-1]['time_stamp'] if rows else '-'}, {sum(r['water'] for r in rows)} L"
-                      f"{f' ({skipped} already there)' if skipped else ''}")
-                cursor = float(slots[-1])
+            try:
+                if len(slots):
+                    have = {parse_iso(s) for s in table.times_between(to_iso(slots[0]), to_iso(slots[-1]))}
+                    # A random event can start in this batch (live batches only, not the history fill).
+                    live = len(slots) <= interval * 60 / STEP * 2
+                    if live and anomaly is None and rng.random() < chance:
+                        anomaly = Anomaly(rng, float(rng.choice(slots)))
+                        print(f"  random unusual event: {anomaly.kind} from {to_iso(anomaly.start)} to {to_iso(anomaly.end)}")
+                    rows = []
+                    for t in slots:
+                        if t in have:
+                            continue  # already there (e.g. inserted from the demo page)
+                        use = usage_at(t, cip, rng)
+                        if anomaly and anomaly.applies(t):
+                            extra = anomaly.extra()
+                            anomaly.litres += extra
+                            use += extra
+                        rows.append({"time_stamp": to_iso(t), "water": int(round(use))})
+                    if anomaly and anomaly.end <= end:
+                        print(f"  event ended: {anomaly.kind}, about {anomaly.litres:.0f} L extra")
+                        anomaly = None
+                    if rows and not args.dry_run:
+                        table.insert(rows)
+                    skipped = len(slots) - len(rows)
+                    print(f"{dt.datetime.now(TZ):%Y-%m-%d %H:%M:%S}  {'would insert' if args.dry_run else 'inserted'} "
+                          f"{len(rows)} readings, {rows[0]['time_stamp'] if rows else '-'} to "
+                          f"{rows[-1]['time_stamp'] if rows else '-'}, {sum(r['water'] for r in rows)} L"
+                          f"{f' ({skipped} already there)' if skipped else ''}")
+                    cursor = float(slots[-1])
+            except (OSError, RuntimeError) as e:
+                # Network blip or Supabase hiccup: the cursor didn't move, so the next batch fills the gap.
+                if args.once:
+                    raise
+                print(f"{dt.datetime.now(TZ):%Y-%m-%d %H:%M:%S}  couldn't reach Supabase ({e}); trying again next batch",
+                      file=sys.stderr)
             if args.once:
                 break
             time.sleep(max(1.0, interval * 60 - (time.time() - started)))

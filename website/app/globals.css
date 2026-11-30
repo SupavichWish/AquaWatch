@@ -363,3 +363,4 @@ code { font-size: 0.9em; padding: 1px 4px; border-radius: 4px; background: var(-
   .nav { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
   .nav__link { padding-block: 6px; }
 }
+.demo-clear__text { margin: 8px 0 12px; color: var(--muted); }

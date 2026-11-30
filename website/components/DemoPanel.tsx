@@ -16,15 +16,36 @@ const PRESETS = [
 type Result = { from: string; to: string; readings: number; litres: number; level: string } | { error: string };
 
 export default function DemoPanel() {
-  const { refresh } = useAlerts();
+  const { refresh, alerts } = useAlerts();
+  const active = alerts.filter((a) => a.status !== "resolved").length;
   const [seconds, setSeconds] = useState<number>(120);
   const [level, setLevel] = useState<string>("extreme");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [cleared, setCleared] = useState<string | null>(null);
+
+  const clear = async () => {
+    setBusy(true);
+    setResult(null);
+    setCleared(null);
+    try {
+      const res = await fetch("/api/demo/clear", { method: "POST" });
+      const out = (await res.json()) as { alerts?: number; readings?: number; error?: string };
+      setCleared(out.error ? `Couldn't clear: ${out.error}`
+        : out.alerts === 0 ? "No anomalies to clear."
+        : `Cleared ${out.alerts} alert${out.alerts === 1 ? "" : "s"}: ${out.readings} reading${out.readings === 1 ? "" : "s"} set back to normal.`);
+      await refresh();
+    } catch (e) {
+      setCleared(`Couldn't clear: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const inject = async (s: number, l: string) => {
     setBusy(true);
     setResult(null);
+    setCleared(null);
     try {
       const res = await fetch("/api/demo/inject", {
         method: "POST",
@@ -71,6 +92,18 @@ export default function DemoPanel() {
           </label>
           <button type="submit" className="btn" disabled={busy}>{busy ? "Sending…" : "Send unusual readings"}</button>
         </form>
+      </section>
+
+      <section className="panel" aria-labelledby="clear-title">
+        <h2 id="clear-title">Turn off anomalies</h2>
+        <p className="demo-clear__text">
+          Sets the unusual readings back to normal and closes {active === 1 ? "the open alert" : "every open alert"},
+          so the banner and notifications stop. Use it to reset between demos.
+        </p>
+        <button type="button" className="btn btn--secondary" disabled={busy || active === 0} onClick={clear}>
+          {busy ? "Working…" : active === 0 ? "No anomalies right now" : `Turn off anomalies (${active})`}
+        </button>
+        {cleared && <p className="demo-result" role="status">{cleared}</p>}
       </section>
 
       {result && (
