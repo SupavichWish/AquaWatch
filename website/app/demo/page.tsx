@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import DemoPanel from "@/components/DemoPanel";
+import DeviceNotifications from "@/components/DeviceNotifications";
 
 export const metadata: Metadata = { title: "Demo controls" };
 
@@ -11,6 +12,7 @@ export default function DemoPage() {
         Sends a run of unusual (simulated) readings into the live data, ending now, so the detection and the operator
         alert can be shown on stage. Normal readings keep arriving from the mock data service.
       </p>
+      <DeviceNotifications />
       <DemoPanel />
     </div>
   );

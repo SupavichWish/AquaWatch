@@ -108,7 +108,7 @@ function AlertCard({ alert, operator }: { alert: Alert; operator: string }) {
 }
 
 export default function AlertsBoard() {
-  const { alerts, setupNeeded, error, notify, enableNotifications, latestReading } = useAlerts();
+  const { alerts, setupNeeded, error, notify, deviceOn, latestReading } = useAlerts();
   const [operator, setOperator] = useState("");
 
   useEffect(() => {
@@ -130,10 +130,10 @@ export default function AlertsBoard() {
           <input value={operator} onChange={(e) => saveName(e.target.value)} placeholder="Your name" maxLength={60} />
         </label>
         <p className="alerts-toolbar__status">
-          {notify === "granted" ? "Notifications on." : notify === "denied" ? "Notifications are blocked in this browser's settings." :
-            notify === "unsupported" ? "This browser can't show notifications here; alerts show on the page with a sound." : (
-              <button type="button" className="btn btn--small" onClick={enableNotifications}>Turn on notifications</button>
-            )}
+          {deviceOn
+            ? notify === "denied" ? "Notifications are blocked in this browser's settings; alerts sound on the page."
+              : "Notifications and sound are on for this device."
+            : "Pop-up notifications are off on this device (turn them on from the Demo page)."}
           {latestReading && <> Latest reading {formatDateTime(latestReading)}.</>}
         </p>
       </div>

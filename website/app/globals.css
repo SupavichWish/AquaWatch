@@ -304,8 +304,6 @@ code { font-size: 0.9em; padding: 1px 4px; border-radius: 4px; background: var(-
 @keyframes pulse { 50% { transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { .alert-banner__icon { animation: none; } }
 
-.notify-bar { background: var(--mist); border-bottom: 1px solid var(--rule); color: var(--deep); font-size: 0.9rem; }
-.notify-bar__inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 8px; flex-wrap: wrap; }
 
 .page-lead { max-width: 70ch; margin-top: 8px; color: var(--muted); }
 .section--tight { margin-top: 32px; }
@@ -364,3 +362,7 @@ code { font-size: 0.9em; padding: 1px 4px; border-radius: 4px; background: var(-
   .nav__link { padding-block: 6px; }
 }
 .demo-clear__text { margin: 8px 0 12px; color: var(--muted); }
+.demo-switch { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; margin-top: 16px; }
+.demo-switch > div { flex: 1 1 280px; }
+.demo-switch__state { padding: 2px 10px; border-radius: 999px; background: var(--mist); color: var(--muted); font-size: 0.8rem; font-weight: 600; }
+.demo-switch__state--on { background: #fde7e7; color: var(--alert); }

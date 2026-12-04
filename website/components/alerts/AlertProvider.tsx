@@ -14,7 +14,10 @@ type AlertContext = {
   setupNeeded?: string;
   error?: string;
   notify: NotifyState;
+  /** True when this device has opted in to pop-ups, sound and vibration (from the Demo page) */
+  deviceOn: boolean;
   enableNotifications: () => Promise<void>;
+  disableNotifications: () => void;
   refresh: () => Promise<void>;
   /** Replace one alert after an operator action, without waiting for the next check */
   update: (alert: Alert) => void;
@@ -28,6 +31,24 @@ export const useAlerts = () => {
 };
 
 const SEEN_KEY = "aquawatch-seen-alerts";
+// Pop-ups, sound and vibration are off unless this device opted in on the Demo page, so visitors
+// (e.g. judges with the site open on a phone) see the banner but aren't flooded with notifications.
+const DEVICE_KEY = "aquawatch-notify-this-device";
+const readDeviceOn = () => {
+  try {
+    return localStorage.getItem(DEVICE_KEY) === "on";
+  } catch {
+    return false;
+  }
+};
+const writeDeviceOn = (on: boolean) => {
+  try {
+    if (on) localStorage.setItem(DEVICE_KEY, "on");
+    else localStorage.removeItem(DEVICE_KEY);
+  } catch {
+    /* storage blocked: the choice lasts until the page is reloaded */
+  }
+};
 const readSeen = (): Set<number> => {
   try {
     return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]"));
@@ -65,21 +86,26 @@ export const describeAlert = (a: Alert) =>
   `${a.usual_litres !== null ? `, usual ${formatUsage(a.usual_litres)}` : ""}).`;
 
 /**
- * Checks for alerts every ALERT_POLL_SECONDS on every page. A new open alert shows a browser
- * notification (once the operator allows it), plays a tone and flashes the tab title.
+ * Checks for alerts every ALERT_POLL_SECONDS on every page and flashes the tab title while one is
+ * open. On a device that opted in (Demo page), a new open alert also shows a browser notification,
+ * plays a tone and vibrates.
  */
 export default function AlertProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<AlertsResponse>({ alerts: [], latestReading: null });
   const [notify, setNotify] = useState<NotifyState>("unsupported");
+  const [deviceOn, setDeviceOn] = useState(false);
+  const deviceOnRef = useRef(false);
   const audio = useRef<AudioContext | null>(null);
   const first = useRef(true);
 
   useEffect(() => {
     setNotify(typeof Notification === "undefined" ? "unsupported" : (Notification.permission as NotifyState));
+    deviceOnRef.current = readDeviceOn();
+    setDeviceOn(deviceOnRef.current);
   }, []);
 
   const announce = useCallback((fresh: Alert[]) => {
-    if (fresh.length === 0) return;
+    if (fresh.length === 0 || !deviceOnRef.current) return;
     beep(audio.current);
     const a = fresh[0];
     if (typeof Notification !== "undefined" && Notification.permission === "granted") {
@@ -140,6 +166,9 @@ export default function AlertProvider({ children }: { children: React.ReactNode 
   }, [open.length]);
 
   const enableNotifications = useCallback(async () => {
+    deviceOnRef.current = true;
+    setDeviceOn(true);
+    writeDeviceOn(true);
     // Browsers only allow sound after the user has clicked something: unlock it here.
     try {
       audio.current ??= new AudioContext();
@@ -152,12 +181,18 @@ export default function AlertProvider({ children }: { children: React.ReactNode 
     setNotify((await Notification.requestPermission()) as NotifyState);
   }, []);
 
+  const disableNotifications = useCallback(() => {
+    deviceOnRef.current = false;
+    setDeviceOn(false);
+    writeDeviceOn(false);
+  }, []);
+
   const update = useCallback((alert: Alert) => {
     setData((d) => ({ ...d, alerts: d.alerts.map((a) => (a.id === alert.id ? alert : a)) }));
   }, []);
 
   return (
-    <Ctx.Provider value={{ ...data, open, notify, enableNotifications, refresh, update }}>
+    <Ctx.Provider value={{ ...data, open, notify, deviceOn, enableNotifications, disableNotifications, refresh, update }}>
       {children}
     </Ctx.Provider>
   );
