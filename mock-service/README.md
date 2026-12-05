@@ -23,6 +23,8 @@ history, so the website knows what usual use looks like.
 | `MOCK_BACKFILL_DAYS` | 7 | History to fill when the table is empty. |
 | `MOCK_TABLE` | `SUPABASE_TABLE` | Table to write to. |
 
+The demo page (`/demo`) can stop and resume random events. The service checks that switch before each batch; it is one fixed row in `water_alerts` dated 1970-01-01, so there is nothing extra to set up.
+
 Use follows the same model as `simulated-data/generate_week.py`: the hour-of-day pattern for
 weekdays and weekends, plus CIP cleaning water following `website/data/cip-states.csv` (the same
 schedule the website draws as bands, Mon–Fri 09:00 and 15:00).

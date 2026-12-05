@@ -87,3 +87,17 @@ class Table:
     def delete_between(self, start_iso: str, end_iso: str) -> None:
         q = urllib.parse.urlencode([("time_stamp", f"gte.{start_iso}"), ("time_stamp", f"lte.{end_iso}")])
         self._req(q, method="DELETE", prefer="return=minimal")
+
+
+SWITCH_TIME = "1970-01-01T00:00:00+00:00"
+
+
+def random_anomalies_on(env: dict) -> bool | None:
+    """The demo page's switch for random unusual events: True / False, or None if it can't be read.
+    It is one fixed row in water_alerts dated 1970-01-01 (see website/lib/demoSwitch.ts)."""
+    try:
+        q = urllib.parse.urlencode([("select", "cause"), ("started_at", f"eq.{SWITCH_TIME}")])
+        rows = Table(env, env.get("SUPABASE_ALERTS_TABLE") or "water_alerts")._req(q)
+    except (OSError, RuntimeError):
+        return None
+    return not (rows and rows[0].get("cause") == "random-anomalies:off")

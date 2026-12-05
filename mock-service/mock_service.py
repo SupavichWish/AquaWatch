@@ -38,7 +38,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "simulated-data"))
 from generate_week import CIP_LPM, QUIET_ZERO_SHARE, WEEKDAY, WEEKEND  # noqa: E402
-from supa import Table, load_env  # noqa: E402
+from supa import Table, load_env, random_anomalies_on  # noqa: E402
 
 TZ = dt.timezone(dt.timedelta(hours=7), "Asia/Bangkok")
 STEP = 30
@@ -130,18 +130,26 @@ def main():
             raise SystemExit(f"  the table has readings in the future (latest {latest}); remove them first, "
                              f"or the website will show those as the newest readings")
     anomaly: Anomaly | None = None
+    enabled = True  # the demo page's switch; kept as it was if Supabase can't be reached
 
     try:
         while True:
             started = time.time()
             end = now_slot()
             slots = np.arange(cursor + STEP, end + 1, STEP)
+            switch = random_anomalies_on(env)
+            if switch is not None and switch != enabled:
+                enabled = switch
+                print(f"{dt.datetime.now(TZ):%Y-%m-%d %H:%M:%S}  random events {'resumed' if enabled else 'stopped'} from the demo page")
+            if not enabled and anomaly is not None:
+                print(f"  event stopped early: {anomaly.kind}, about {anomaly.litres:.0f} L extra")
+                anomaly = None
             try:
                 if len(slots):
                     have = {parse_iso(s) for s in table.times_between(to_iso(slots[0]), to_iso(slots[-1]))}
                     # A random event can start in this batch (live batches only, not the history fill).
                     live = len(slots) <= interval * 60 / STEP * 2
-                    if live and anomaly is None and rng.random() < chance:
+                    if live and enabled and anomaly is None and rng.random() < chance:
                         anomaly = Anomaly(rng, float(rng.choice(slots)))
                         print(f"  random unusual event: {anomaly.kind} from {to_iso(anomaly.start)} to {to_iso(anomaly.end)}")
                     rows = []

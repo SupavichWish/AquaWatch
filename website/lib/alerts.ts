@@ -1,5 +1,6 @@
 import { ALERT_GAP_MINUTES, ALERT_LOOKBACK_HOURS } from "./config";
 import { getWaterData } from "./data";
+import { REAL_ALERTS_AFTER } from "./demoSwitch";
 import { usualByHour, usualFor } from "./stats";
 import { ALERTS_TABLE, getWriteClient, isMissingTable } from "./supabaseWrite";
 import type { CipStage, Reading } from "./types";
@@ -130,7 +131,8 @@ export async function syncAlerts(): Promise<AlertsResponse> {
     }
   }
 
-  const recent = await db.from(ALERTS_TABLE).select("*").order("started_at", { ascending: false }).limit(50);
+  const recent = await db.from(ALERTS_TABLE).select("*").gt("started_at", REAL_ALERTS_AFTER) // skip the demo switch row
+    .order("started_at", { ascending: false }).limit(50);
   if (recent.error) return { alerts: [], latestReading, error: recent.error.message };
   return { alerts: recent.data as Alert[], latestReading };
 }

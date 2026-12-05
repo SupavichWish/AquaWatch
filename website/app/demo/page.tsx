@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import DemoPanel from "@/components/DemoPanel";
 import DeviceNotifications from "@/components/DeviceNotifications";
+import RandomAnomalies from "@/components/RandomAnomalies";
 
 export const metadata: Metadata = { title: "Demo controls" };
 
@@ -14,6 +15,7 @@ export default function DemoPage() {
       </p>
       <DeviceNotifications />
       <DemoPanel />
+      <RandomAnomalies />
     </div>
   );
 }
