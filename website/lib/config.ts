@@ -46,11 +46,12 @@ export const LOW_FACTOR = 0.5;
 export const LOW_MIN_USUAL = 4;
 
 // Operator alerts: unusual readings less than ALERT_GAP_MINUTES apart are one alert; only events
-// in the last ALERT_LOOKBACK_HOURS (before the newest reading) raise alerts. Open pages check for
-// new alerts every ALERT_POLL_SECONDS.
+// in the last ALERT_LOOKBACK_HOURS (before the newest reading) raise alerts. Alerts are detected when
+// new readings arrive (POST /api/alerts/check); open pages hear about them from Supabase Realtime, or
+// re-read the list every ALERT_POLL_SECONDS when Realtime isn't available.
 export const ALERT_GAP_MINUTES = 3;
 export const ALERT_LOOKBACK_HOURS = 6;
-export const ALERT_POLL_SECONDS = 30; // only while the tab is visible
+export const ALERT_POLL_SECONDS = 30; // only while the tab is visible, and only without Supabase Realtime
 
 // Demo page: how much water an injected unusual reading uses, litres per 30 s reading.
 export const DEMO_LEVELS = [

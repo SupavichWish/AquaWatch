@@ -92,6 +92,31 @@ class Table:
 SWITCH_TIME = "1970-01-01T00:00:00+00:00"
 
 
+def check_alerts(env: dict) -> str | None:
+    """Asks the website to check the new readings for alerts (and push notifications for new ones).
+
+    ALERTS_CHECK_URL is the website's /api/alerts/check address; several can be given, separated by
+    commas (e.g. the live site and a local dev server). Returns a short summary, or None if unset.
+    """
+    urls = [u.strip() for u in (env.get("ALERTS_CHECK_URL") or "").split(",") if u.strip()]
+    if not urls:
+        return None
+    headers = {"Content-Type": "application/json"}
+    if env.get("ALERTS_CHECK_SECRET"):
+        headers["x-check-secret"] = env["ALERTS_CHECK_SECRET"]
+    out = []
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, data=b"{}", method="POST", headers=headers)
+            with urllib.request.urlopen(req, timeout=60) as r:
+                body = json.loads(r.read() or b"{}")
+            created = body.get("created", 0)
+            out.append(f"{created} new alert{'' if created == 1 else 's'}" + (f", {body['pushed']} pushed" if body.get("pushed") else ""))
+        except (OSError, ValueError) as e:
+            out.append(f"alert check failed at {url} ({e})")
+    return "; ".join(out)
+
+
 def random_anomalies_on(env: dict) -> bool | None:
     """The demo page's switch for random unusual events: True / False, or None if it can't be read.
     It is one fixed row in water_alerts dated 1970-01-01 (see website/lib/demoSwitch.ts)."""

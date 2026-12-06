@@ -22,6 +22,8 @@ history, so the website knows what usual use looks like.
 | `MOCK_ANOMALY_CHANCE` | 0.05 | Chance (0–1) a random unusual event starts in a batch: a burst (1–2 min, 55–90 L per 30 s) or a heavy run (5–20 min, about 28 L per 30 s extra). |
 | `MOCK_BACKFILL_DAYS` | 7 | History to fill when the table is empty. |
 | `MOCK_TABLE` | `SUPABASE_TABLE` | Table to write to. |
+| `ALERTS_CHECK_URL` | (none) | The website's `/api/alerts/check` address, e.g. `https://your-site.vercel.app/api/alerts/check`. Called after each batch, so new alerts are raised and pushed to phones straight away. Several addresses can be given, comma-separated (e.g. the live site and `http://localhost:3000/api/alerts/check`). |
+| `ALERTS_CHECK_SECRET` | (none) | Sent as the `x-check-secret` header, if the website has `ALERTS_CHECK_SECRET` set. |
 
 The demo page (`/demo`) can stop and resume random events. The service checks that switch before each batch; it is one fixed row in `water_alerts` dated 1970-01-01, so there is nothing extra to set up.
 

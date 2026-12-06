@@ -17,6 +17,9 @@ Settings, from website/.env (or the environment):
   MOCK_BACKFILL_DAYS     when the table is empty, first fill this many days up to now (default 7),
                          so the site has history to learn what's usual
   MOCK_TABLE             table to write to (default: SUPABASE_TABLE)
+  ALERTS_CHECK_URL       the website's /api/alerts/check address(es), comma-separated: called after
+                         each batch so alerts (and their push notifications) come straight away
+  ALERTS_CHECK_SECRET    sent as x-check-secret, if the website has ALERTS_CHECK_SECRET set
 
 Usage follows the same model as simulated-data/generate_week.py: the hour-of-day pattern for
 weekdays and weekends, plus CIP cleaning water following website/data/cip-states.csv (the same
@@ -38,7 +41,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "simulated-data"))
 from generate_week import CIP_LPM, QUIET_ZERO_SHARE, WEEKDAY, WEEKEND  # noqa: E402
-from supa import Table, load_env, random_anomalies_on  # noqa: E402
+from supa import Table, check_alerts, load_env, random_anomalies_on  # noqa: E402
 
 TZ = dt.timezone(dt.timedelta(hours=7), "Asia/Bangkok")
 STEP = 30
@@ -173,6 +176,11 @@ def main():
                           f"{rows[-1]['time_stamp'] if rows else '-'}, {sum(r['water'] for r in rows)} L"
                           f"{f' ({skipped} already there)' if skipped else ''}")
                     cursor = float(slots[-1])
+                    if rows and not args.dry_run:
+                        # New readings: have the website check them for alerts (it pushes any new one).
+                        checked = check_alerts(env)
+                        if checked:
+                            print(f"  {checked}")
             except (OSError, RuntimeError) as e:
                 # Network blip or Supabase hiccup: the cursor didn't move, so the next batch fills the gap.
                 if args.once:

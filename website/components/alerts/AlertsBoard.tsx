@@ -108,7 +108,7 @@ function AlertCard({ alert, operator }: { alert: Alert; operator: string }) {
 }
 
 export default function AlertsBoard() {
-  const { alerts, setupNeeded, error, notify, deviceOn, latestReading } = useAlerts();
+  const { alerts, setupNeeded, error, notify, deviceOn, latestReading, live, push } = useAlerts();
   const [operator, setOperator] = useState("");
 
   useEffect(() => {
@@ -132,9 +132,11 @@ export default function AlertsBoard() {
         <p className="alerts-toolbar__status">
           {deviceOn
             ? notify === "denied" ? "Notifications are blocked in this browser's settings; alerts sound on the page."
-              : "Notifications and sound are on for this device."
+              : push === "on" ? "Notifications are pushed to this device, even when the site is closed."
+              : "Notifications and sound are on for this device while the page is open."
             : "Pop-up notifications are off on this device (turn them on from the Demo page)."}
           {latestReading && <> Latest reading {formatDateTime(latestReading)}.</>}
+          {live ? " Live: changes show as they happen." : " Checking for changes every 30 seconds."}
         </p>
       </div>
 

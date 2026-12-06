@@ -1,4 +1,5 @@
 import type { Alert } from "./alerts";
+import { formatTime, formatUsage } from "./format";
 
 // Guidance shown to operators on the Alerts page (safe to use in the browser).
 
@@ -73,3 +74,12 @@ export function checksFor(a: Pick<Alert, "kind" | "cip_stage" | "started_at" | "
     "Ask the shift whether a planned activity needs extra water today.",
   ];
 }
+
+/** One line describing an alert, for notifications. */
+export const describeAlert = (a: Alert) =>
+  alertKind(a) === "low"
+    ? `Too little water during cleaning${a.cip_stage ? ` (${a.cip_stage})` : ""} from ${formatTime(a.started_at)}: ` +
+      `${formatUsage(a.total_litres)} in ${a.readings} readings (usual ${formatUsage(a.usual_litres ?? 0)} per reading).`
+    : `${a.kind === "spike" ? "Sudden spike" : "High use for a while"} from ${formatTime(a.started_at)}: ` +
+      `${formatUsage(a.total_litres)} in ${a.readings} readings (peak ${formatUsage(a.peak_litres)} in 30 s` +
+      `${a.usual_litres !== null ? `, usual ${formatUsage(a.usual_litres)}` : ""}).`;

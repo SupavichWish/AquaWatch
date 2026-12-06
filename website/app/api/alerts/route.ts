@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { syncAlerts } from "@/lib/alerts";
+import { listAlerts } from "@/lib/alerts";
 
 export const dynamic = "force-dynamic";
 
-/** Detects new unusual events, saves them as alerts, and returns the recent alerts. */
+/** The recent alerts. Detection itself runs when new readings arrive (POST /api/alerts/check). */
 export async function GET() {
   try {
-    return NextResponse.json(await syncAlerts());
+    return NextResponse.json(await listAlerts());
   } catch (e) {
     return NextResponse.json({ alerts: [], latestReading: null, error: (e as Error).message }, { status: 500 });
   }

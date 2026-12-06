@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { Alert } from "@/lib/alerts";
 import { alertKind } from "@/lib/alertGuide";
 import { LOW_FACTOR, READING_INTERVAL_SECONDS, SUSTAINED_WINDOW } from "@/lib/config";
+import { announceAlertsChanged } from "@/lib/realtime";
 import { forgetCachedReadings } from "@/lib/supabase";
 import { ALERTS_TABLE, getWriteClient, readingColumns } from "@/lib/supabaseWrite";
 
@@ -66,5 +67,6 @@ export async function POST() {
   if (closed.error) return NextResponse.json({ error: closed.error.message }, { status: 500 });
 
   forgetCachedReadings(); // older readings changed: reload them all on the next read
+  await announceAlertsChanged();
   return NextResponse.json({ alerts: alerts.length, readings: fixed });
 }

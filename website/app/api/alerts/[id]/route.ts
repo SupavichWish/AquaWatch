@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { announceAlertsChanged } from "@/lib/realtime";
 import { ALERTS_TABLE, getWriteClient } from "@/lib/supabaseWrite";
 
 export const dynamic = "force-dynamic";
@@ -36,5 +37,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const { db } = getWriteClient();
   const res = await db.from(ALERTS_TABLE).update({ ...changes, updated_at: now }).eq("id", Number(id)).select().single();
   if (res.error) return NextResponse.json({ error: res.error.message }, { status: 500 });
+  await announceAlertsChanged(); // other operators' pages update straight away
   return NextResponse.json({ alert: res.data });
 }

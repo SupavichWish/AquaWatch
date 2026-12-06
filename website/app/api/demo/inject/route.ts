@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { checkForAlerts } from "@/lib/alerts";
 import { getCipSegments } from "@/lib/cip";
 import { DEMO_DURATIONS, DEMO_LEVELS, LOW_WINDOW, READING_INTERVAL_SECONDS } from "@/lib/config";
 import { formatTime } from "@/lib/format";
@@ -71,6 +72,7 @@ export async function POST(request: Request) {
     const ins = await db.from(readingsTable).insert(inserts);
     if (ins.error) return NextResponse.json({ error: ins.error.message }, { status: 500 });
   }
-  markReadingsStale(); // so the next alert check sees them straight away
+  markReadingsStale(); // so the alert check below sees them
+  await checkForAlerts().catch(() => undefined); // raise (and push) the alert now, not at the next batch
   return NextResponse.json({ from: iso(slots[0]), to: iso(end), readings: slots.length, litres, level: level.label });
 }
