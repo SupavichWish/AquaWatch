@@ -1,5 +1,6 @@
 import { ALERT_GAP_MINUTES, ALERT_LOOKBACK_HOURS } from "./config";
 import { getWaterData } from "./data";
+import { alertKind } from "./alertGuide";
 import { REAL_ALERTS_AFTER } from "./demoSwitch";
 import { usualByHour, usualFor } from "./stats";
 import { ALERTS_TABLE, getWriteClient, isMissingTable } from "./supabaseWrite";
@@ -43,7 +44,8 @@ type Event = Omit<Alert, "id" | "status" | "acknowledged_by" | "acknowledged_at"
 const GAP_MS = ALERT_GAP_MINUTES * 60_000;
 
 /**
- * Groups recent unusual readings (oldest first) into events, one per future alert. Readings inside
+ * Groups recent unusual readings (oldest first) into events, one per future alert; too little
+ * water during cleaning (Reading.low) is grouped apart from too much. Readings inside
  * `closed` spans (alerts already resolved) are skipped, so new trouble right after a resolved
  * alert opens a new alert instead of being folded into the closed one.
  */
@@ -62,7 +64,8 @@ export function detectEvents(readings: Reading[], closed: { start: number; end: 
     events.push({
       started_at: first.timestamp,
       ended_at: last.timestamp,
-      kind: minutes >= 1.5 ? "sustained" : "spike",
+      // Too little water is saved as "sustained" (see alertKind in alertGuide.ts).
+      kind: first.low || minutes >= 1.5 ? "sustained" : "spike",
       peak_litres: Math.max(...group.map((r) => r.usage)),
       total_litres: group.reduce((s, r) => s + r.usage, 0),
       usual_litres: base.length ? Math.round((base.reduce((s, v) => s + v, 0) / base.length) * 10) / 10 : null,
@@ -78,7 +81,8 @@ export function detectEvents(readings: Reading[], closed: { start: number; end: 
       close(); // the resolved alert covers this reading: end any group so later readings start afresh
       continue;
     }
-    if (group.length && t - Date.parse(group[group.length - 1].timestamp) > GAP_MS) close();
+    // Too much and too little water are separate alerts, even back to back.
+    if (group.length && (t - Date.parse(group[group.length - 1].timestamp) > GAP_MS || Boolean(group[0].low) !== Boolean(r.low))) close();
     group.push(r);
   }
   close();
@@ -114,7 +118,9 @@ export async function syncAlerts(): Promise<AlertsResponse> {
     const start = Date.parse(e.started_at);
     const end = Date.parse(e.ended_at);
     // An alert still open or being checked absorbs readings that continue the same event.
-    const match = active.find((a) => Date.parse(a.started_at) <= end + GAP_MS && Date.parse(a.ended_at) >= start - GAP_MS);
+    const low = alertKind(e) === "low";
+    const match = active.find((a) => (alertKind(a) === "low") === low
+      && Date.parse(a.started_at) <= end + GAP_MS && Date.parse(a.ended_at) >= start - GAP_MS);
     if (!match) {
       const ins = await db.from(ALERTS_TABLE).upsert(e, { onConflict: "started_at", ignoreDuplicates: true });
       if (ins.error) return { alerts: [], latestReading, error: ins.error.message };

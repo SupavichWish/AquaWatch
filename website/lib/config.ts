@@ -37,6 +37,14 @@ export const SUSTAINED_WINDOW = 4;
 export const SUSTAINED_FACTOR = 2;
 export const SUSTAINED_MIN_USAGE = 10;
 
+// ...and, during CIP cleaning only, too little water: LOW_WINDOW readings in a row in the same
+// cleaning stage, each below LOW_FACTOR times that stage's usual (median) use, mean the cleaning
+// may not be getting its water. Stages whose usual use is under LOW_MIN_USUAL are not checked.
+// Outside cleaning, low use is normal and never flagged. 4 readings = 2 minutes.
+export const LOW_WINDOW = 4;
+export const LOW_FACTOR = 0.5;
+export const LOW_MIN_USUAL = 4;
+
 // Operator alerts: unusual readings less than ALERT_GAP_MINUTES apart are one alert; only events
 // in the last ALERT_LOOKBACK_HOURS (before the newest reading) raise alerts. Open pages check for
 // new alerts every ALERT_POLL_SECONDS.
@@ -48,6 +56,7 @@ export const ALERT_POLL_SECONDS = 30; // only while the tab is visible
 export const DEMO_LEVELS = [
   { key: "high", label: "High (about 80 L/min)", litres: 40 },
   { key: "extreme", label: "Extreme (about 180 L/min)", litres: 90 },
+  { key: "low", label: "Too low, during CIP cleaning only (no water)", litres: 0 },
 ] as const;
 export const DEMO_DURATIONS = [30, 60, 120, 300, 600] as const; // seconds
 

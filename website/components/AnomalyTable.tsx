@@ -33,7 +33,7 @@ export default function AnomalyTable({ anomalies, total, usual }: Props) {
                     <span className="dot dot--alert" aria-hidden="true" />
                     {formatDateTime(r.timestamp)}
                   </td>
-                  <td className="num table__alert">{formatUsage(r.usage)}</td>
+                  <td className="num table__alert">{formatUsage(r.usage)}{r.low && " (too low)"}</td>
                   <td className="num table__muted">{typical !== null ? formatUsage(typical) : "–"}</td>
                   {hasScore && <td className="num">{r.score !== null ? formatScore(r.score) : "–"}</td>}
                 </tr>
@@ -45,7 +45,9 @@ export default function AnomalyTable({ anomalies, total, usual }: Props) {
       <p className="note">
         {total > rows.length && `Showing the newest ${rows.length} of ${total} unusual readings. `}
         Usual at this time is the median of normal readings at the same hour of day, or during CIP
-        cleaning, the median for that cleaning stage (cleaning uses more water).
+        cleaning, the median for that cleaning stage (cleaning uses more water). During cleaning,
+        readings far below the stage&apos;s usual use are unusual too (too low): the cleaning may not be
+        getting its water.
         {hasScore && " Anomaly scores come from the Isolation Forest; the lower the score, the more unusual the reading."}
       </p>
     </>

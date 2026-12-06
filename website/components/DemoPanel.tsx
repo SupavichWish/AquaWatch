@@ -11,6 +11,7 @@ const PRESETS = [
   { label: "Pipe burst", detail: "Extreme use for 30 seconds", seconds: 30, level: "extreme" },
   { label: "Hose left wide open", detail: "Extreme use for 2 minutes", seconds: 120, level: "extreme" },
   { label: "Valve stuck open", detail: "High use for 5 minutes", seconds: 300, level: "high" },
+  { label: "Cleaning water cut off", detail: "No water for 2 minutes during a CIP step", seconds: 120, level: "low" },
 ] as const;
 
 type Result = { from: string; to: string; readings: number; litres: number; level: string } | { error: string };

@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ALERT_POLL_SECONDS, SITE_NAME } from "@/lib/config";
 import { formatTime, formatUsage } from "@/lib/format";
+import { alertKind } from "@/lib/alertGuide";
 import type { Alert, AlertsResponse } from "@/lib/alerts";
 
 type NotifyState = "unsupported" | "default" | "granted" | "denied";
@@ -81,9 +82,12 @@ function beep(ctx: AudioContext | null) {
 }
 
 export const describeAlert = (a: Alert) =>
-  `${a.kind === "spike" ? "Sudden spike" : "High use for a while"} from ${formatTime(a.started_at)}: ` +
-  `${formatUsage(a.total_litres)} in ${a.readings} readings (peak ${formatUsage(a.peak_litres)} in 30 s` +
-  `${a.usual_litres !== null ? `, usual ${formatUsage(a.usual_litres)}` : ""}).`;
+  alertKind(a) === "low"
+    ? `Too little water during cleaning${a.cip_stage ? ` (${a.cip_stage})` : ""} from ${formatTime(a.started_at)}: ` +
+      `${formatUsage(a.total_litres)} in ${a.readings} readings (usual ${formatUsage(a.usual_litres ?? 0)} per reading).`
+    : `${a.kind === "spike" ? "Sudden spike" : "High use for a while"} from ${formatTime(a.started_at)}: ` +
+      `${formatUsage(a.total_litres)} in ${a.readings} readings (peak ${formatUsage(a.peak_litres)} in 30 s` +
+      `${a.usual_litres !== null ? `, usual ${formatUsage(a.usual_litres)}` : ""}).`;
 
 /**
  * Checks for alerts every ALERT_POLL_SECONDS on every page and flashes the tab title while one is

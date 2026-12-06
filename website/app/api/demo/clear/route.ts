@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Alert } from "@/lib/alerts";
-import { READING_INTERVAL_SECONDS, SUSTAINED_WINDOW } from "@/lib/config";
+import { alertKind } from "@/lib/alertGuide";
+import { LOW_FACTOR, READING_INTERVAL_SECONDS, SUSTAINED_WINDOW } from "@/lib/config";
 import { forgetCachedReadings } from "@/lib/supabase";
 import { ALERTS_TABLE, getWriteClient, readingColumns } from "@/lib/supabaseWrite";
 
@@ -12,7 +13,8 @@ const BATCH = 8; // alerts cleared at the same time
 /**
  * Demo reset: turns off the anomalies behind every alert that is still open or being checked.
  * In each alert's span (plus the few readings before it that a "sustained" alert averages over),
- * readings well above the usual are set back to about the usual, and the alert is closed as
+ * readings well above the usual (or, for too little water during cleaning, well below it) are set
+ * back to about the usual, and the alert is closed as
  * resolved, so the banner, the notifications and the red marks on the chart all go away.
  * Readings that were already normal are left alone.
  */
@@ -32,8 +34,10 @@ export async function POST() {
     const rows = await db.from(readingsTable).select(`${cols.time}, ${cols.water}`)
       .gte(cols.time, from).lte(cols.time, a.ended_at);
     if (rows.error) throw new Error(rows.error.message);
+    // Too much water is brought down to about the usual; too little (during cleaning) brought up.
+    const low = alertKind(a) === "low";
     const high = (rows.data as unknown as Record<string, string | number>[])
-      .filter((r) => Number(r[cols.water]) > usual * 1.5 + 1);
+      .filter((r) => (low ? Number(r[cols.water]) < usual * LOW_FACTOR : Number(r[cols.water]) > usual * 1.5 + 1));
     const updates = await Promise.all(high.map((r) =>
       db.from(readingsTable)
         .update({ [cols.water]: Math.round(usual * (0.8 + Math.random() * 0.4)) })

@@ -1,5 +1,6 @@
 import {
-  ANOMALY_FACTOR, ANOMALY_MIN_USAGE, SUSTAINED_FACTOR, SUSTAINED_MIN_USAGE, SUSTAINED_WINDOW,
+  ANOMALY_FACTOR, ANOMALY_MIN_USAGE, LOW_FACTOR, LOW_MIN_USUAL, LOW_WINDOW, SUSTAINED_FACTOR, SUSTAINED_MIN_USAGE,
+  SUSTAINED_WINDOW,
 } from "./config";
 import { LOCAL_OFFSET_MS, formatTime } from "./format";
 import type { ChartPoint, CipSegment, RangeKey, RangeView, Reading } from "./types";
@@ -196,4 +197,29 @@ export function flagUnusual(readings: Reading[]): Reading[] {
       && r.usage > usual * 1.5;
     return { ...r, isAnomaly: spike || sustained };
   });
+}
+
+/**
+ * Marks too little water during CIP cleaning. A cleaning stage needs its water, so LOW_WINDOW
+ * readings in a row in the same stage, each below LOW_FACTOR × that stage's usual (median) use,
+ * mean the cleaning may not be working: supply valve shut, pump off, tank empty or spray heads
+ * blocked. Outside cleaning, low use is normal and never flagged. Flagged readings get isAnomaly
+ * and low. Runs on every table, whether or not it has its own anomaly column.
+ */
+export function flagLowDuringCip(readings: Reading[]): Reading[] {
+  const usual = usualByHour(readings);
+  const out = [...readings];
+  let run: number[] = [];
+  const flush = () => {
+    if (run.length >= LOW_WINDOW) for (const j of run) out[j] = { ...out[j], isAnomaly: true, low: true };
+    run = [];
+  };
+  readings.forEach((r, i) => {
+    const typical = r.cip ? usual[`cip:${r.cip}`] : undefined;
+    const low = typical !== undefined && typical >= LOW_MIN_USUAL && !r.isAnomaly && r.usage < typical * LOW_FACTOR;
+    if (!low || (run.length && readings[run[run.length - 1]].cip !== r.cip)) flush();
+    if (low) run.push(i);
+  });
+  flush();
+  return out;
 }

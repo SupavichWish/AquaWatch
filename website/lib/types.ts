@@ -10,6 +10,8 @@ export type Reading = {
   score: number | null;
   /** The CIP cleaning stage running at this reading, or null when no cleaning is running */
   cip?: CipStage | null;
+  /** True when it is unusual because it is too low for the cleaning stage running (see LOW_FACTOR) */
+  low?: boolean;
 };
 
 export type RangeKey = "1h" | "24h" | "7d" | "30d";

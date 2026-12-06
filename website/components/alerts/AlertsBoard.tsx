@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { CIP_STAGES } from "@/lib/config";
 import { formatDateTime, formatTime, formatUsage } from "@/lib/format";
-import { CAUSES, checksFor } from "@/lib/alertGuide";
+import { CAUSES, KIND_TITLE, alertKind, checksFor } from "@/lib/alertGuide";
 import type { Alert } from "@/lib/alerts";
 import { useAlerts } from "./AlertProvider";
 
@@ -45,7 +45,7 @@ function AlertCard({ alert, operator }: { alert: Alert; operator: string }) {
       <header className="alert-card__head">
         <span className={`status status--${alert.status}`}>{STATUS_LABEL[alert.status]}</span>
         <h3 className="alert-card__title">
-          {alert.kind === "spike" ? "Sudden spike in water use" : "High water use for a while"}
+          {KIND_TITLE[alertKind(alert)]}
         </h3>
         <span className="alert-card__time">{formatDateTime(alert.started_at)}</span>
       </header>
@@ -53,7 +53,7 @@ function AlertCard({ alert, operator }: { alert: Alert; operator: string }) {
       <dl className="alert-facts">
         <div><dt>When</dt><dd>{formatTime(alert.started_at)}–{formatTime(alert.ended_at)} ({minutes < 1 ? "30 s" : `${Math.round(minutes)} min`})</dd></div>
         <div><dt>Water</dt><dd>{formatUsage(alert.total_litres)} in {alert.readings} readings</dd></div>
-        <div><dt>Peak</dt><dd>{formatUsage(alert.peak_litres)} in 30 s</dd></div>
+        <div><dt>{alertKind(alert) === "low" ? "Most in one reading" : "Peak"}</dt><dd>{formatUsage(alert.peak_litres)} in 30 s</dd></div>
         <div><dt>Usual at this time</dt><dd>{alert.usual_litres !== null ? `${formatUsage(alert.usual_litres)} per 30 s` : "–"}</dd></div>
         <div><dt>CIP cleaning</dt><dd>{stage ? `${stage} was running` : "Not running"}</dd></div>
       </dl>

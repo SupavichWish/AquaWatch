@@ -4,7 +4,7 @@ import { cache } from "react";
 import { getCipSegments, withCipStages } from "./cip";
 import { DATA_END, SUPABASE_WATER_IS_METER_TOTAL } from "./config";
 import { normalizeRows, totalsToUsage, type NormalizeResult } from "./normalize";
-import { flagUnusual } from "./stats";
+import { flagLowDuringCip, flagUnusual } from "./stats";
 import { fetchSupabaseRows, getSupabaseSettings } from "./supabase";
 import type { DataSource, Reading } from "./types";
 
@@ -17,11 +17,12 @@ const END_MS = DATA_END ? Date.parse(DATA_END) : Infinity;
 /**
  * Drops readings after DATA_END, tags each with the CIP cleaning stage running then, and flags
  * unusual readings when the data has no flag column (allowing for cleaning, which uses more).
+ * Too little water during cleaning is flagged either way.
  */
 async function finish(readings: Reading[], hasFlagColumn: boolean) {
   const kept = withCipStages(readings.filter((r) => Date.parse(r.timestamp) <= END_MS), await getCipSegments());
   return {
-    readings: hasFlagColumn ? kept : flagUnusual(kept),
+    readings: flagLowDuringCip(hasFlagColumn ? kept : flagUnusual(kept)),
     flaggedBy: (hasFlagColumn ? "model" : "site") as DataSource["flaggedBy"],
   };
 }

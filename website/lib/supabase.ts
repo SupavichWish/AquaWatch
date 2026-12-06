@@ -69,6 +69,11 @@ export function forgetCachedReadings() {
   store = null;
 }
 
+/** Make the next read top up the readings straight away (after new readings were written). */
+export function markReadingsStale() {
+  if (store) store = { ...store, checkedAt: 0 };
+}
+
 const timeOf = (row: Row, column: string) => Date.parse(String(row[column]));
 
 /** The newest rows of the readings table (up to MAX_ROWS), newest first. */
