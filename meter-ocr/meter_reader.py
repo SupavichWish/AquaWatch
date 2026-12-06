@@ -102,6 +102,7 @@ class Aligner:
         self.mask_small = cv2.resize(mask, (w // 2, h // 2), interpolation=cv2.INTER_NEAREST)
         self.face_area = math.pi * face[2] ** 2
         self.face = face
+        self.last_to_photo = None  # reference -> photo mapping of the last photo lined up
 
     def _match(self, gray: np.ndarray, scale: float, detector):
         """Homography from the photo (at this zoom) to the reference, and its inlier count."""
@@ -134,6 +135,7 @@ class Aligner:
         return zooms
 
     def align(self, img_bgr: np.ndarray) -> tuple[np.ndarray, dict]:
+        self.last_to_photo = None
         h, w = self.ref_shape
         gray = _prep_gray(img_bgr)
         best_H, best_n = None, 0
@@ -189,6 +191,7 @@ class Aligner:
         if info["detail"] < 0.35:
             info["warning"] = "the meter is small in this photo; move closer for a more reliable reading"
         info["aligned"] = True
+        self.last_to_photo = to_photo
         return aligned, info
 
 
@@ -956,6 +959,29 @@ class MeterReader:
             liters_exact=round(liters, 1),
             drums=[asdict(d) for d in drums], dials=[asdict(d) for d in dials],
             confidence=round(confidence, 3), warnings=warnings, alignment=align_info)
+
+    def centred(self, img_bgr: np.ndarray, aspect: float = 4 / 3, margin: float = 1.35) -> np.ndarray:
+        """The last photo read, cropped so the meter sits in the middle (aspect = width / height).
+        The meter's face fills about 1/margin of the height; areas past the photo's edge are dark.
+        Returns the photo unchanged if the last read didn't find the meter."""
+        H, face = self.aligner.last_to_photo, self.aligner.face
+        if H is None or not face:
+            return img_bgr
+        cx, cy, r = face
+        ring = [[cx + r * math.cos(a), cy + r * math.sin(a)] for a in np.linspace(0, 2 * math.pi, 24, endpoint=False)]
+        pts = cv2.perspectiveTransform(np.float32([[cx, cy]] + ring).reshape(-1, 1, 2), H).reshape(-1, 2)
+        centre, edge = pts[0], pts[1:]
+        half_h = float(np.max(np.abs(edge[:, 1] - centre[1]))) * margin
+        half_w = max(half_h * aspect, float(np.max(np.abs(edge[:, 0] - centre[0]))) * margin)
+        half_h = half_w / aspect
+        x0, y0 = int(round(centre[0] - half_w)), int(round(centre[1] - half_h))
+        x1, y1 = int(round(centre[0] + half_w)), int(round(centre[1] + half_h))
+        ih, iw = img_bgr.shape[:2]
+        pad = [max(0, -y0), max(0, y1 - ih), max(0, -x0), max(0, x1 - iw)]
+        if any(pad):
+            img_bgr = cv2.copyMakeBorder(img_bgr, *pad, cv2.BORDER_CONSTANT, value=(36, 20, 11))
+            x0, x1, y0, y1 = x0 + pad[2], x1 + pad[2], y0 + pad[0], y1 + pad[0]
+        return img_bgr[y0:y1, x0:x1]
 
     def debug_image(self, reading: MeterReading) -> np.ndarray:
         img = self._last_aligned.copy()

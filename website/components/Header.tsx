@@ -13,6 +13,7 @@ const LINKS = [
   { href: "/monitoring", label: "Monitoring" },
   { href: "/total-usage", label: "Total usage" },
   { href: "/alerts", label: "Alerts" },
+  { href: "/live-ocr", label: "Live OCR" },
   { href: "/information", label: "Information" },
 ];
 

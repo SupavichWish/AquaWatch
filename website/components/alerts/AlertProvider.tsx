@@ -1,10 +1,10 @@
 "use client";
 
-import { createClient } from "@supabase/supabase-js";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ALERT_POLL_SECONDS, SITE_NAME } from "@/lib/config";
 import { describeAlert } from "@/lib/alertGuide";
 import type { Alert, AlertsResponse } from "@/lib/alerts";
+import { browserSupabase } from "@/lib/supabaseBrowser";
 
 export { describeAlert };
 
@@ -43,9 +43,6 @@ export const useAlerts = () => {
 // don't have to keep asking it. While it is connected, pages only re-check every LIVE_POLL_SECONDS as a safety net;
 // without it they check every ALERT_POLL_SECONDS. Hidden tabs never check.
 const LIVE_POLL_SECONDS = 120;
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-  || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const ALERTS_CHANNEL = "aquawatch-alerts"; // as in lib/realtime.ts
 const VAPID_PUBLIC_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 
@@ -221,8 +218,8 @@ export default function AlertProvider({ children }: { children: React.ReactNode 
 
   // The server says the alerts changed: re-read the list.
   useEffect(() => {
-    if (!SUPABASE_URL || !SUPABASE_KEY) return;
-    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    const supabase = browserSupabase();
+    if (!supabase) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const channel = supabase
       .channel(ALERTS_CHANNEL)

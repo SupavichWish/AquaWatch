@@ -11,6 +11,9 @@ modified time, or --time); when watching a camera, when the frame was grabbed.
   python read_meter.py watch --camera 0 --interval 30 [--upload] [--log readings.csv]
   python read_meter.py learn photo.jpg --digits 0123
 
+Add --live to `read` or `watch` to show each photo and its reading on the website's Live OCR page.
+  python read_meter.py serve    (read photos uploaded on the Live OCR page and send back the reading)
+
 `learn` teaches the reader the meter's real digit shapes from a photo whose drum digits you know;
 the more digits it has seen, the more accurate the drums get. Tesseract also teaches it
 automatically while watching (only digits it reads with high confidence that agree with the
@@ -19,6 +22,7 @@ template reading).
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import datetime as dt
 import json
@@ -31,6 +35,7 @@ import urllib.error
 import urllib.request
 
 import cv2
+import numpy as np
 
 from meter_reader import DigitTemplates, MeterReader, choose_font, extract_center_glyph, load_config, save_config, \
     MeterNotFound, round_liters, _binarize_column
@@ -137,7 +142,11 @@ def read_photo(reader, path, args, fixed, many, state):
         res = reader.read(img, use_tesseract=not args.no_tesseract)
     except MeterNotFound as e:
         print(f"{name}: {when.isoformat()}  no reading: {e}")
+        if args.live:
+            print(f"  {live(state['env'], img, when, None, None, f'No reading: {e}')}")
         return
+    if args.live:
+        print(f"  {live(state['env'], reader.centred(img), when, res.liters, res.confidence)}")
     if args.json:
         print(json.dumps({"image": path, "photo_number": number, "time_stamp": when.isoformat(),
                           "time_source": source, **res.to_dict()}, default=float))
@@ -198,7 +207,7 @@ def cmd_read(args):
                                                              "name photos to read)" if p == PHOTO_DIR else ""))
     paths = photos_in(sources)
     many = len(paths) > 1 or bool(folders)
-    state = {"env": load_env() if args.upload else {}, "last": None}
+    state = {"env": load_env() if args.upload or args.live else {}, "last": None}
     if folders:
         print(f"reading {len(paths)} photo(s) from {', '.join(folders)}")
     for path in ([] if args.new_only else paths):
@@ -256,6 +265,161 @@ def cmd_learn(args):
 # Watching a camera
 # --------------------------------------------------------------------------------------------
 
+# --------------------------------------------------------------------------------------------
+# The website's Live OCR page
+# --------------------------------------------------------------------------------------------
+
+# The page listens on this Supabase Realtime broadcast topic. Nothing is stored: the photo and the
+# reading go straight to whoever has the page open, and the page shows "Offline" when none arrive.
+LIVE_TOPIC = "meter-ocr"
+LIVE_MAX_CHARS = 200_000  # Realtime messages are capped (256 KB on the free plan): keep the photo under this
+
+
+def live_image(img) -> str:
+    """The photo as a JPEG data URL, made smaller until it fits in one Realtime message."""
+    h, w = img.shape[:2]
+    data = ""
+    for side, quality in ((1280, 80), (960, 75), (720, 70), (540, 65), (400, 60)):
+        scale = min(1.0, side / max(h, w))
+        small = cv2.resize(img, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else img
+        ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        data = base64.b64encode(buf.tobytes()).decode() if ok else ""
+        if data and len(data) <= LIVE_MAX_CHARS:
+            break
+    return f"data:image/jpeg;base64,{data}"
+
+
+def send_live(env: dict, img, when: dt.datetime, liters: int | None, confidence: float | None,
+              note: str | None = None, request_id: str | None = None) -> None:
+    """Sends a photo and what was read from it to the Live OCR page (liters None = no reading)."""
+    url = env.get("SUPABASE_URL") or env.get("NEXT_PUBLIC_SUPABASE_URL")
+    key = (env.get("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") or env.get("NEXT_PUBLIC_SUPABASE_ANON_KEY")
+           or env.get("SUPABASE_KEY") or env.get("SUPABASE_SERVICE_ROLE_KEY"))
+    if not url or not key:
+        raise RuntimeError("Supabase URL or key missing from .env")
+    reading = None
+    if liters is not None:
+        reading = {"liters": liters, "cubic_meters": liters // 1000, "l100": liters // 100 % 10,
+                   "l10": liters // 10 % 10, "l1": liters % 10, "confidence": round(float(confidence or 0), 3)}
+    payload = {"image": live_image(img), "time_stamp": when.isoformat(), "reading": reading, "note": note,
+               "id": request_id}
+    body = json.dumps({"messages": [{"topic": LIVE_TOPIC, "event": "frame", "payload": payload}]}).encode()
+    req = urllib.request.Request(f"{url.rstrip('/')}/realtime/v1/api/broadcast", data=body, method="POST", headers={
+        "apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=15).close()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Supabase refused the live photo ({e.code}): {e.read().decode(errors='replace')[:200]}") from None
+
+
+def live(env: dict, img, when, liters, confidence, note=None, request_id=None) -> str:
+    """send_live, but never stops the reader: returns a short status for the printed line."""
+    try:
+        send_live(env, img, when, liters, confidence, note, request_id)
+        return "sent to Live OCR"
+    except Exception as e:  # keep reading even if the network drops
+        return f"Live OCR failed: {e}"
+
+
+def live_url(env: dict) -> tuple[str, str]:
+    """The Supabase Realtime websocket address and key, from .env."""
+    url = (env.get("SUPABASE_URL") or env.get("NEXT_PUBLIC_SUPABASE_URL") or "").rstrip("/")
+    key = (env.get("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY") or env.get("NEXT_PUBLIC_SUPABASE_ANON_KEY")
+           or env.get("SUPABASE_KEY") or env.get("SUPABASE_SERVICE_ROLE_KEY"))
+    if not url or not key:
+        sys.exit("Supabase URL or key missing from ../website/.env")
+    ws = url.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+    return f"{ws}/realtime/v1/websocket?apikey={key}&vsn=1.0.0", key
+
+
+def answer_upload(reader, env: dict, request: dict, args) -> None:
+    """Reads one photo uploaded on the Live OCR page and sends the result back to the page."""
+    rid = str(request.get("id") or "")[:64]
+    image = str(request.get("image") or "")
+    try:
+        when = parse_time(str(request["taken"])) if request.get("taken") else dt.datetime.now().astimezone()
+    except ValueError:
+        when = dt.datetime.now().astimezone()
+    when = when.astimezone().replace(microsecond=0)
+    try:
+        raw = base64.b64decode(image.split(",", 1)[1] if "," in image else image, validate=False)
+        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    except (ValueError, IndexError):
+        img = None
+    if img is None:
+        print(f"upload {rid}: not an image")
+        return
+    try:
+        res = reader.read(img, use_tesseract=not args.no_tesseract)
+    except MeterNotFound as e:
+        print(f"upload {rid}: no reading: {e}")
+        print(f"  {live(env, img, when, None, None, f'No reading: {e}', rid)}")
+        return
+    print(f"upload {rid}: {res.liters} L  ({res.cubic_meters:.3f} m3)  confidence {res.confidence:.2f}")
+    print(f"  {live(env, reader.centred(img), when, res.liters, res.confidence, None, rid)}")
+
+
+def cmd_serve(args):
+    """Waits for photos uploaded on the Live OCR page; reads each one and sends the reading back."""
+    import asyncio
+    import websockets
+
+    reader = MeterReader(args.config)
+    env = load_env()
+    ws_url, key = live_url(env)
+    topic = f"realtime:{LIVE_TOPIC}"
+
+    async def session():
+        async with websockets.connect(ws_url, max_size=8 * 1024 * 1024, ping_interval=None) as ws:
+            ref = 0
+
+            async def send(t, event, payload):
+                nonlocal ref
+                ref += 1
+                await ws.send(json.dumps({"topic": t, "event": event, "payload": payload, "ref": str(ref), "join_ref": "1"}))
+
+            await send(topic, "phx_join", {"config": {"broadcast": {"self": False, "ack": False},
+                                                      "presence": {"key": "reader", "enabled": True},
+                                                      "postgres_changes": [], "private": False},
+                                           "access_token": key})
+            # Tell open pages the reader is here, so they offer the upload button.
+            await send(topic, "presence", {"type": "presence", "event": "track",
+                                           "payload": {"role": "reader", "since": dt.datetime.now().astimezone().isoformat()}})
+
+            async def heartbeat():
+                while True:
+                    await asyncio.sleep(25)
+                    await send("phoenix", "heartbeat", {})
+
+            beat = asyncio.create_task(heartbeat())
+            print("waiting for photos uploaded on the Live OCR page (Ctrl+C to stop)")
+            try:
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if msg.get("event") == "phx_reply" and msg.get("payload", {}).get("status") == "error":
+                        print(f"  Supabase Realtime said: {msg['payload'].get('response')}")
+                    if msg.get("event") != "broadcast":
+                        continue
+                    inner = msg.get("payload") or {}
+                    if inner.get("event") == "upload" and isinstance(inner.get("payload"), dict):
+                        await asyncio.to_thread(answer_upload, reader, env, inner["payload"], args)
+            finally:
+                beat.cancel()
+
+    async def forever():
+        while True:
+            try:
+                await session()
+            except (OSError, websockets.WebSocketException) as e:
+                print(f"connection to Supabase lost ({e}); trying again in 5 s")
+            await asyncio.sleep(5)
+
+    try:
+        asyncio.run(forever())
+    except KeyboardInterrupt:
+        print("stopped")
+
+
 def load_env() -> dict:
     env = dict(os.environ)
     for p in (os.path.join(HERE, "..", "website", ".env"), os.path.join(HERE, "..", "website", ".env.local"),
@@ -306,7 +470,7 @@ def grab(cap):
 
 def cmd_watch(args):
     reader = MeterReader(args.config)
-    env = load_env() if args.upload else {}
+    env = load_env() if args.upload or args.live else {}
     cap = open_camera(args.camera)
     last = None
     if os.path.exists(STATE_FILE):
@@ -319,23 +483,30 @@ def cmd_watch(args):
             now = dt.datetime.now().astimezone().replace(microsecond=0)  # local time with its offset, e.g. +07:00
             # Several frames per reading; the median ignores a single bad frame (glare, a hand).
             reads = []
+            shown = None  # the frame shown on the Live OCR page
             for i in range(args.frames):
                 frame = grab(cap)
                 if frame is None:
                     continue
+                shown = frame
                 try:
                     res = reader.read(frame, learn=args.learn)
                 except MeterNotFound:
                     continue  # meter blocked or out of view in this frame
                 if res.confidence >= args.min_confidence:
                     reads.append(res)
+                    shown = reader.centred(frame)  # the meter in the middle of the picture
                 if i < args.frames - 1:
                     time.sleep(0.4)
             if not reads:
                 print(f"{now.isoformat()}  no confident reading this time")
+                if args.live and shown is not None:
+                    print(f"  {live(env, shown, now, None, None, 'No confident reading this time')}")
             else:
                 liters = round_liters(statistics.median(r.liters_exact for r in reads))
                 conf = max(r.confidence for r in reads)
+                if args.live and shown is not None:
+                    print(f"  {live(env, shown, now, liters, conf)}")
                 status = check_plausible(last, now, liters, args.max_flow)
                 if status == "ok":
                     last = {"time": now.isoformat(), "liters": liters}
@@ -389,6 +560,7 @@ def main():
     r.add_argument("--new-only", action="store_true", help="skip the photos already in the folder (with --follow)")
     r.add_argument("--log", help="append readings to this CSV file")
     r.add_argument("--upload", action="store_true", help="insert each reading into the Supabase table from ../website/.env")
+    r.add_argument("--live", action="store_true", help="show each photo and its reading on the website's Live OCR page")
     r.add_argument("--min-confidence", type=float, default=0.5, help="lowest confidence to log/upload (default 0.5)")
     r.add_argument("--max-flow", type=float, default=1.0, help="most litres per second the meter can pass (default 1)")
     r.add_argument("--debug", help="save a picture showing what was read")
@@ -406,8 +578,13 @@ def main():
     w.add_argument("--max-flow", type=float, default=1.0, help="most litres per second the meter can pass (default 1)")
     w.add_argument("--log", help="append readings to this CSV file")
     w.add_argument("--upload", action="store_true", help="insert each reading into the Supabase table from ../website/.env")
+    w.add_argument("--live", action="store_true", help="show each reading and its frame on the website's Live OCR page")
     w.add_argument("--learn", action="store_true", help="save digits Tesseract confirms as templates")
     w.set_defaults(func=cmd_watch)
+
+    sv = sub.add_parser("serve", help="read photos uploaded on the website's Live OCR page and send back the reading")
+    sv.add_argument("--no-tesseract", action="store_true", help="don't use Tesseract as a second opinion")
+    sv.set_defaults(func=cmd_serve)
 
     lr = sub.add_parser("learn", help="teach the real digit shapes from a photo whose drum digits you know")
     lr.add_argument("image")

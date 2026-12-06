@@ -95,6 +95,25 @@ Watch a camera, reading every 30 seconds:
 - `--learn` saves digits Tesseract confirms as templates, so drum reading keeps improving.
 - If the meter is blocked or out of view in a frame, that frame is skipped.
 
+## The website's Live OCR page
+
+The website's **Live OCR** page (`/live-ocr`) shows the latest meter photo, with the meter cropped to the
+middle, next to what was read: whole cubic metres (the drums), the 100 L, 10 L and 1 L dials, the
+confidence and the time. Nothing is stored: photos go straight to whoever has the page open over
+Supabase Realtime, using the URL and publishable key in `../website/.env`. With nothing received for
+3 minutes the page says Offline.
+
+- Add `--live` to `read` or `watch` to send each photo and its reading to the page, for example
+  `read --follow --new-only --live` for the ESP32 folder, or `watch --camera 0 --live`.
+- To read photos people **upload on the page**, keep this running on the AquaWatch computer:
+
+  ```bash
+  .venv\Scripts\python read_meter.py serve
+  ```
+
+  The page shows whether it is running. Uploads are shrunk in the browser to fit one Realtime message
+  (256 KB on Supabase's free plan); the reader sends the result back to every open Live OCR page.
+
 ## Photo tips
 
 - Any angle works, but straight on is best; very steep angles (over about 60°) can hide digits
