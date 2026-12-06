@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { cache } from "react";
 import { createClient } from "@supabase/supabase-js";
-import { DATA_END, REVALIDATE_SECONDS } from "./config";
+import { DATA_END } from "./config";
 import { parseTime } from "./normalize";
 import { getSupabaseSettings } from "./supabase";
 import type { CipSegment, CipStage, Reading } from "./types";
@@ -38,13 +38,24 @@ function parseCsv(text: string): Row[] {
   });
 }
 
+// The CIP log changes rarely, so each server instance keeps it in memory for 10 minutes.
+const CIP_KEEP_MS = 10 * 60_000;
+let held: { rows: Row[]; at: number } | null = null;
+
 async function readRows(): Promise<Row[]> {
+  if (held && Date.now() - held.at < CIP_KEEP_MS) return held.rows;
+  const rows = await readRowsNow();
+  held = { rows, at: Date.now() };
+  return rows;
+}
+
+async function readRowsNow(): Promise<Row[]> {
   const table = process.env.SUPABASE_CIP_TABLE?.trim();
   const settings = table ? getSupabaseSettings() : null;
   if (table && settings) {
     const supabase = createClient(settings.url, settings.key, {
       auth: { persistSession: false, autoRefreshToken: false },
-      global: { fetch: (input, init) => fetch(input, { ...init, next: { revalidate: REVALIDATE_SECONDS } }) },
+      global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) },
     });
     const { data, error } = await supabase.from(table).select("*").limit(10_000);
     if (error) throw new Error(`Supabase error reading CIP table "${table}": ${error.message}`);

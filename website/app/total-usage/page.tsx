@@ -5,7 +5,7 @@ import { parseRangeStart } from "@/lib/rangeStart";
 import { TOTALS_RANGES, buildTotalsViews, type TotalsRangeKey } from "@/lib/totals";
 
 export const metadata: Metadata = { title: "Total usage" };
-export const revalidate = 30;
+export const dynamic = "force-dynamic"; // readings come from the in-memory copy in lib/supabase.ts
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 

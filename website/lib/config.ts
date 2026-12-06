@@ -42,7 +42,7 @@ export const SUSTAINED_MIN_USAGE = 10;
 // new alerts every ALERT_POLL_SECONDS.
 export const ALERT_GAP_MINUTES = 3;
 export const ALERT_LOOKBACK_HOURS = 6;
-export const ALERT_POLL_SECONDS = 10;
+export const ALERT_POLL_SECONDS = 30; // only while the tab is visible
 
 // Demo page: how much water an injected unusual reading uses, litres per 30 s reading.
 export const DEMO_LEVELS = [
@@ -57,8 +57,8 @@ export const READING_INTERVAL_SECONDS = 30;
 // The longest time range the site shows, in days. Supabase is read back this far.
 export const MAX_RANGE_DAYS = 30;
 
-// Pages fetch fresh data at most this often, in seconds (short, so live data and alerts show quickly).
-export const REVALIDATE_SECONDS = 5;
+// Each server instance tops up its in-memory copy of the readings at most this often, in seconds.
+export const REVALIDATE_SECONDS = 15;
 
 // Chart colours (SVG attributes need real values, not CSS variables).
 export const COLORS = {

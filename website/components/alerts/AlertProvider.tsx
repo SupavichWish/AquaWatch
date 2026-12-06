@@ -143,10 +143,21 @@ export default function AlertProvider({ children }: { children: React.ReactNode 
     }
   }, [announce]);
 
+  // Check only while the tab is visible (hidden tabs and locked phones cost nothing), and check
+  // straight away when it comes back into view.
   useEffect(() => {
     refresh();
-    const id = setInterval(refresh, ALERT_POLL_SECONDS * 1000);
-    return () => clearInterval(id);
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") refresh();
+    }, ALERT_POLL_SECONDS * 1000);
+    const onShow = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
+    };
   }, [refresh]);
 
   // Flash the tab title while there are open alerts.

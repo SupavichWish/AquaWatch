@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Alert } from "@/lib/alerts";
 import { READING_INTERVAL_SECONDS, SUSTAINED_WINDOW } from "@/lib/config";
+import { forgetCachedReadings } from "@/lib/supabase";
 import { ALERTS_TABLE, getWriteClient, readingColumns } from "@/lib/supabaseWrite";
 
 export const dynamic = "force-dynamic";
@@ -60,5 +61,6 @@ export async function POST() {
   }).in("id", alerts.map((a) => a.id));
   if (closed.error) return NextResponse.json({ error: closed.error.message }, { status: 500 });
 
+  forgetCachedReadings(); // older readings changed: reload them all on the next read
   return NextResponse.json({ alerts: alerts.length, readings: fixed });
 }

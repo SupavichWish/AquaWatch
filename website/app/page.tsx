@@ -3,7 +3,7 @@ import HeroWaterline from "@/components/HeroWaterline";
 import { getWaterData } from "@/lib/data";
 import { lastHours } from "@/lib/stats";
 
-export const revalidate = 30;
+export const dynamic = "force-dynamic"; // readings come from the in-memory copy in lib/supabase.ts
 
 const STEPS = [
   {

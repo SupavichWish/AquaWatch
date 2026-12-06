@@ -8,7 +8,7 @@ import { RANGES, buildViews, usualByHour } from "@/lib/stats";
 import type { RangeKey } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Monitoring" };
-export const revalidate = 5;
+export const dynamic = "force-dynamic";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -23,7 +23,7 @@ export default async function MonitoringPage({ searchParams }: { searchParams: S
   return (
     <div className="container page">
       {/* Showing the latest readings: keep them moving as new ones arrive. */}
-      {start === null && <AutoRefresh seconds={10} />}
+      {start === null && <AutoRefresh seconds={30} />}
       <MonitoringDashboard
         key={`${start}-${range}`}
         views={buildViews(readings, start, cip, usual)}
